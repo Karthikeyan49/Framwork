@@ -158,6 +158,12 @@ func clauseEnds(span string, to, end int) bool {
 	return rest != "" && strings.IndexByte("\"'`", rest[0]) >= 0
 }
 
+// semicolonFollows reports that the first character after span[:to], blanks and line ends aside, is a ";".
+func semicolonFollows(span string, to int) bool {
+	rest := strings.TrimLeft(span[to:], " \t\r\n")
+	return rest != "" && rest[0] == ';'
+}
+
 // shouted reports words written in capitals, as the SQL of a script, a dump or a manual is: a sentence does not shout "CREATE USER app IDENTIFIED BY".
 func shouted(words string) bool {
 	return !strings.ContainsFunc(words, func(r rune) bool { return r >= 'a' && r <= 'z' })
@@ -172,10 +178,11 @@ func firstWord(s string) string {
 }
 
 // sqlCredential decides whether the clause of a statement names a password. ends: the clause is the last thing of the statement, or is followed by the closing quote of the
-// string that holds it (clauseEnds); shouts: the head of the statement and the word of the clause are in capitals (shouted); terminated: a ";" ended the statement. A quoted
-// literal is one when the statement is SQL by its ending (a ";", the literal closes it or a closing quote follows) or by its capitals, or the literal has a digit or a symbol:
-// in "Create user form with password 'confirm' field" the word is a label. A bare word is one when it has a digit or a symbol, or when it ends a statement that a ";" ended
-// (Oracle writes passwords bare: "CREATE USER scott IDENTIFIED BY tiger;"); capitals do not decide a bare word, "IDENTIFIED BY RANDOM PASSWORD" has no password in it.
+// string that holds it (clauseEnds); shouts: the head of the statement and the word of the clause are in capitals (shouted); terminated: a ";" ended the statement, or the
+// caller found one after the clause (a quote that is not SQL's can hide the ";" that ended the statement from the scan: redactStatement). A quoted literal is one when the
+// statement is SQL by its ending (a ";", the literal closes it or a closing quote follows) or by its capitals, or the literal has a digit or a symbol: in "Create user form
+// with password 'confirm' field" the word is a label. A bare word is one when it has a digit or a symbol, or when it ends a statement that a ";" ended (Oracle writes
+// passwords bare: "CREATE USER scott IDENTIFIED BY tiger;"); capitals do not decide a bare word, "IDENTIFIED BY RANDOM PASSWORD" has no password in it.
 func sqlCredential(match string, ends, shouts, terminated bool) bool {
 	if quoted, content := sqlLiteral(match); quoted {
 		return ends || shouts || terminated || hasDigitOrSymbol(content)
@@ -220,7 +227,8 @@ func redactStatementPasswords(s string, n *int) string {
 // an IDENTIFIED BY clause counts after the first CREATE or ALTER words or after the target of a GRANT, a PASSWORD literal after the first CREATE or ALTER words.
 func redactStatement(span string, terminated bool, n *int) string {
 	userFrom, grantFrom, grants := -1, -1, 0
-	for _, h := range sqlUserHead.FindAllStringIndex(span, -1) {
+	heads := sqlUserHead.FindAllStringIndex(span, -1)
+	for _, h := range heads {
 		switch {
 		case strings.EqualFold(span[h[0]:min(h[0]+5, len(span))], "grant"):
 			// Only the first GRANT is looked at. Finding the target reads the rest of the statement, and a later GRANT has one only where the first has (its text is a part of the
@@ -235,20 +243,32 @@ func redactStatement(span string, terminated bool, n *int) string {
 		}
 	}
 	end := len(strings.TrimRight(span, " \t\r\n")) // the statement without its trailing blanks
-	head := sqlUserHead.FindStringIndex(span)
-	shoutedClause := func(clause string) bool { // a script, a dump or a manual: the words of the statement are in capitals
-		return head != nil && shouted(span[head[0]:head[1]]) && shouted(firstWord(clause))
+	// A script, a dump or a manual writes the words of a statement in capitals: the clause is shouted when its first word is and the first head of the span or the last head before the
+	// clause is. Only the first head was looked at, so any head word of the prose before a statement ("please grant access, then run: CREATE USER app IDENTIFIED BY '...'") took the
+	// capitals of the statement after it away (third review, found while reproducing TH-01).
+	shoutedClause := func(loc []int) bool {
+		if len(heads) == 0 || !shouted(firstWord(span[loc[0]:loc[1]])) {
+			return false
+		}
+		before, _ := slices.BinarySearchFunc(heads, loc[0], func(h []int, at int) int { return h[0] - at }) // the heads that begin before the clause
+		return shouted(span[heads[0][0]:heads[0][1]]) || before > 0 && shouted(span[heads[before-1][0]:heads[before-1][1]])
 	}
+	// A ";" after the clause says that the statement is SQL even where the scan did not see where it ended: a quote that is not SQL's (the apostrophe of "the manager's rights",
+	// the escaped quotes of a JSON or shell string that holds the statement, a PostgreSQL literal that ends in a backslash, which this scan reads as an escaped quote) hides the
+	// ";" that ends it, and the form before the follow-up to FU-01 redacted such a password (third review, TH-01). Only as much is restored as that form read: it read an
+	// IDENTIFIED BY clause after any words, so any ";" after the clause counts; it read a PASSWORD literal only directly after the name and the option words of the statement, so
+	// only a ";" that is the next thing after the literal does (a "password '...' field; ..." of a sentence that has a head word before it stays as written).
+	lastSemicolon := strings.LastIndexByte(span, ';')
 	var edits [][2]int
 	for _, loc := range sqlIdentifiedBy.FindAllStringIndex(span, -1) {
 		if userFrom >= 0 && loc[0] >= userFrom || grantFrom >= 0 && loc[0] >= grantFrom {
-			if sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(span[loc[0]:loc[1]]), terminated) {
+			if sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated || lastSemicolon >= loc[1]) {
 				edits = append(edits, [2]int{loc[0], loc[1]})
 			}
 		}
 	}
 	for _, loc := range sqlPasswordLiteral.FindAllStringIndex(span, -1) {
-		if userFrom >= 0 && loc[0] >= userFrom && sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(span[loc[0]:loc[1]]), terminated) {
+		if userFrom >= 0 && loc[0] >= userFrom && sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated || semicolonFollows(span, loc[1])) {
 			edits = append(edits, [2]int{loc[0], loc[1]})
 		}
 	}

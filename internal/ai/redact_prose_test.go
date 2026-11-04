@@ -441,6 +441,105 @@ func TestRedactionOfAQuotedPasswordOfLettersNeedsTheEndOfAStatement(t *testing.T
 	}
 }
 
+// TH-01 (third independent review): a quote that is not SQL's, between the head of a statement and its clause, hides the ";" that ends the statement from the scan, and a quoted
+// word of letters in lower case SQL was then a label although a ";" follows it: the apostrophe of "the manager's rights", a comment, a stray quote, the escaped quotes of a
+// JSON, Python or shell string that holds the statement, a PostgreSQL literal that ends in a backslash (which the scan reads as an escaped quote). The form before the follow-up
+// to FU-01 redacted every one of these.
+func TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon(t *testing.T) {
+	word, other := lowerWord("th01/letters", 9), lowerWord("th01/other", 9)
+	bs := "\\"
+	for name, text := range map[string]string{
+		"a possessive between the head and the clause":     "create user bob with the manager's rights identified by '" + word + "';",
+		"an apostrophe in a comment line":                  "create user bob -- the team's account\n  identified by '" + word + "';",
+		"a possessive in the prose before the statement":   "Create user accounts for the manager's team. Then run: create user bob identified by '" + word + "';",
+		"a second statement after a possessive":            "create user a identified by '" + other + "'; create user b for the owner's use identified by '" + word + "';",
+		"a clean second statement after a possessive":      "create user a for the owner's use identified by '" + other + "'; create user b identified by '" + word + "';",
+		"the same, a line between the statements":          "create user a for the owner's use identified by '" + other + "';\ncreate user b identified by '" + word + "';",
+		"a JSON string, an identifier with escaped quotes": `{"sql": "create user ` + bs + `"app` + bs + `" identified by '` + word + `';"}`,
+		"a Python string, PASSWORD":                        `cur.execute("alter role ` + bs + `"app` + bs + `" password '` + word + `';")`,
+		"a shell string, PASSWORD":                         `psql -c "alter role ` + bs + `"app` + bs + `" with password '` + word + `';"`,
+		"a PostgreSQL literal that ends in a backslash":    "create role app login password '" + word + bs + "'; select 1;",
+		"a stray double quote":                             `create user bob "identified by '` + word + `';`,
+		"a stray back quote":                               "create user bob `x identified by '" + word + "';",
+		"two dollar signs":                                 "create user bob with cost $$ identified by '" + word + "';",
+		"more users after the clause, one ';' at the end":  "create user a for the owner's use identified by '" + word + "', 'b'@'%' identified by '" + other + "';",
+		"IDENTIFIED BY, the ';' in the next sentence":      "create user bob with the manager's rights identified by '" + word + "'. Then restart; done.",
+		"IDENTIFIED BY, the ';' on the next line":          "create user bob with the manager's rights identified by '" + word + "'\n;",
+		"PASSWORD, the ';' on the next line":               "create role bob with the owner's rights login password '" + word + "'\n;",
+	} {
+		out, n := redactText(text)
+		if n == 0 || strings.Contains(out, word) || strings.Contains(out, other) {
+			t.Errorf("%s: the password survives: %s", name, strings.NewReplacer(word, "<W>", other, "<O>").Replace(out))
+		}
+		if again, m := redactText(out); again != out || m != 0 {
+			t.Errorf("%s: not a fixed point: %q", name, again)
+		}
+	}
+	// What the evidence does not reach stays as written. A PASSWORD literal far from the head, with an apostrophe before it and a ";" somewhere after it, is a label of a form
+	// (f33a0b5 read a PASSWORD literal only after the name and the option words of the statement, and kept these: only a ";" that is the next thing after the literal counts); without
+	// a ";" nothing says that it is SQL; a ";" inside the literal is a part of the word.
+	for _, keep := range []string{
+		"Create user profiles for the manager's team so that each user sees a password '" + word + "' field; add a link under it.",
+		"Alter role pages for the owner's view show a password '" + word + "' hint; keep the rest.",
+		"Create group chats where the owner's invite has a password '" + word + "' on it; members join with it.",
+		"Create user profiles for the manager's team so that each user sees a password '" + word + "' field.",
+		"Create user records for the manager's team identified by '" + word + "' in the label.",
+		"Create user form with password 'ab;cd' label",
+		"Create user form identified by 'ab;cd' label",
+		// A ";" before the clause, inside an earlier quoted string, is not one after it.
+		"Create user form 'a;b' identified by '" + word + "' label",
+	} {
+		if out, n := redactText(keep); out != keep || n != 0 {
+			t.Errorf("%q was changed to %q", keep, out)
+		}
+	}
+}
+
+// A head word of the prose before a statement (any "grant", "create user" or "alter role") took the capitals of the statement after it away: only the first head of the text was
+// asked whether it is in capitals, and a statement that no ";" ends and no closing quote follows needs them. The form before the follow-up to FU-01 redacted all of these (found
+// by the integrator while reproducing TH-01).
+func TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse(t *testing.T) {
+	word, other := lowerWord("th09/letters", 9), lowerWord("th09/other", 9)
+	for name, text := range map[string]string{
+		"grant":                           "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '" + word + "' and tell me.",
+		"create user":                     "We create user accounts nightly. Run CREATE USER bob IDENTIFIED BY '" + word + "' and tell me.",
+		"alter role, a PASSWORD clause":   "Alter role names are shown on the page. ALTER ROLE app WITH PASSWORD '" + word + "'.",
+		"two statements":                  "Please grant access, then run: CREATE USER a IDENTIFIED BY '" + word + "' and CREATE USER b IDENTIFIED BY '" + other + "' and tell me.",
+		"the first head still counts too": "CREATE USER a, create user b IDENTIFIED BY '" + word + "' and more",
+	} {
+		out, n := redactText(text)
+		if n == 0 || strings.Contains(out, word) || strings.Contains(out, other) {
+			t.Errorf("%s: the password survives: %s", name, strings.NewReplacer(word, "<W>", other, "<O>").Replace(out))
+		}
+		if again, m := redactText(out); again != out || m != 0 {
+			t.Errorf("%s: not a fixed point: %q", name, again)
+		}
+	}
+	// The same words in lower case say nothing (the documented class), and a head word with no statement around it takes nothing out.
+	for _, keep := range []string{
+		"Please grant read access to the team and show a password '" + word + "' field; thanks.",
+		"We create user accounts nightly and show the label identified by '" + word + "' on the form.",
+	} {
+		if out, n := redactText(keep); out != keep || n != 0 {
+			t.Errorf("%q was changed to %q", keep, out)
+		}
+	}
+}
+
+func TestSemicolonFollows(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		to   int
+		want bool
+	}{
+		{"abc;", 3, true}, {"abc ;", 3, true}, {"abc \t\r\n ;", 3, true}, {"abc x;", 3, false}, {"abc", 3, false}, {"", 0, false}, {"abc;def", 4, false}, {"abc ,;", 3, false},
+	} {
+		if got := semicolonFollows(c.text, c.to); got != c.want {
+			t.Errorf("semicolonFollows(%q, %d) = %v, want %v", c.text, c.to, got, c.want)
+		}
+	}
+}
+
 // One look at a statement redacts all of its clauses, in the order of the text, whichever kind comes first (the table is applied again until nothing is left, but a single
 // scan must not depend on that).
 func TestRedactStatementMakesItsEditsInTheOrderOfTheText(t *testing.T) {

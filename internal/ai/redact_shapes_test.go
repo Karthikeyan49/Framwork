@@ -304,6 +304,8 @@ func TestRedactionIsIdempotentOnMixedFragments(t *testing.T) {
 		// semicolon inside it, a statement that is never ended, one with many users
 		"CREATE OR REPLACE USER ", "create group ", "alter login ", "CREATE ROLE bob, alice, ", "grant select on t1 to ", "; GRANT ALL ON db.* TO ", " WITH PASSWORD ", " password '",
 		" PASSWORD \"", "e'", "$$", "`", "\\'", "\\\\", "'a;b1'", "'p@ss1'", "\"it's 7\"", "machine example.com password ", "default login ", "\nmachine h.example.org login u password ",
+		// a quote that is not SQL's before a clause, a head word of the prose before a statement, a ";" next to a literal (independent review of the second round, TH-01)
+		"create user ", "create role bob login ", " identified by '", "the manager's ", " -- the team's account\n", "\\\"app\\\" ", "'abcdefgh';", "'abcdefgh'\n;", "Please grant access, then run: ", "CREATE USER bob IDENTIFIED BY 'abcdefgh' and ",
 	}
 	runs := 6000
 	if v, err := strconv.Atoi(os.Getenv("REDACT_PROPERTY_RUNS")); err == nil && v > 0 {
