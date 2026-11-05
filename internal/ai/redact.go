@@ -87,6 +87,9 @@ var (
 	sqlIdentifiedBy = regexp.MustCompile(`(?i)\bidentified\s+(?:with\s+\w+\s+)?by\s+` + passwordValue)
 	// The PASSWORD literal of CREATE|ALTER USER|ROLE (PostgreSQL, Redshift, user mappings): quoted, an escape string or dollar quoted.
 	sqlPasswordLiteral = regexp.MustCompile(`(?i)\bpassword\s+(?:e?'[^'\n]{4,200}'|"[^"\n]{4,200}"|\$\$[^$\n]{4,200}\$\$)`)
+	// The shape in which the form before the follow-up to FU-01 read the PASSWORD literal of a role statement: directly after the name and the option words of CREATE|ALTER
+	// USER|ROLE|GROUP|LOGIN. Evidence for a quoted word of letters only where a ";" ends the statement (redactStatement); the group is the clause.
+	sqlLegacyRolePassword = regexp.MustCompile(`(?i)^(?:create|alter)\s+(?:user|role|group|login)\s+[^\s;]+(?:\s+(?:with|login|nologin|(?:un)?encrypted|(?:no)?(?:superuser|createdb|createrole|createuser|inherit|replication|bypassrls)))*\s+(password\s+(?:'[^'\n]{4,200}'|"[^"\n]{4,200}"))`)
 )
 
 // bareSecretOrQuoted decides on a match whose last word is the value: a quoted literal is a password, a bare word is one only when it has a digit or a symbol, as the
@@ -158,12 +161,6 @@ func clauseEnds(span string, to, end int) bool {
 	return rest != "" && strings.IndexByte("\"'`", rest[0]) >= 0
 }
 
-// semicolonFollows reports that the first character after span[:to], blanks and line ends aside, is a ";".
-func semicolonFollows(span string, to int) bool {
-	rest := strings.TrimLeft(span[to:], " \t\r\n")
-	return rest != "" && rest[0] == ';'
-}
-
 // shouted reports words written in capitals, as the SQL of a script, a dump or a manual is: a sentence does not shout "CREATE USER app IDENTIFIED BY".
 func shouted(words string) bool {
 	return !strings.ContainsFunc(words, func(r rune) bool { return r >= 'a' && r <= 'z' })
@@ -178,14 +175,14 @@ func firstWord(s string) string {
 }
 
 // sqlCredential decides whether the clause of a statement names a password. ends: the clause is the last thing of the statement, or is followed by the closing quote of the
-// string that holds it (clauseEnds); shouts: the head of the statement and the word of the clause are in capitals (shouted); terminated: a ";" ended the statement, or the
-// caller found one after the clause (a quote that is not SQL's can hide the ";" that ended the statement from the scan: redactStatement). A quoted literal is one when the
-// statement is SQL by its ending (a ";", the literal closes it or a closing quote follows) or by its capitals, or the literal has a digit or a symbol: in "Create user form
-// with password 'confirm' field" the word is a label. A bare word is one when it has a digit or a symbol, or when it ends a statement that a ";" ended (Oracle writes
-// passwords bare: "CREATE USER scott IDENTIFIED BY tiger;"); capitals do not decide a bare word, "IDENTIFIED BY RANDOM PASSWORD" has no password in it.
-func sqlCredential(match string, ends, shouts, terminated bool) bool {
+// string that holds it (clauseEnds); shouts: the head of the statement and the word of the clause are in capitals (shouted); terminated: a ";" ended the statement; windowed:
+// a ";" ends the statement in which the form before the follow-up to FU-01 read the clause (redactStatement), which counts for a quoted literal only. A quoted literal is
+// one when the statement is SQL by its ending (a ";", the literal closes it or a closing quote follows) or by its capitals, or the literal has a digit or a symbol: in
+// "Create user form with password 'confirm' field" the word is a label. A bare word is one when it has a digit or a symbol, or when it ends a statement that a ";" ended
+// (Oracle writes passwords bare: "CREATE USER scott IDENTIFIED BY tiger;"); capitals do not decide a bare word, "IDENTIFIED BY RANDOM PASSWORD" has no password in it.
+func sqlCredential(match string, ends, shouts, terminated, windowed bool) bool {
 	if quoted, content := sqlLiteral(match); quoted {
-		return ends || shouts || terminated || hasDigitOrSymbol(content)
+		return ends || shouts || terminated || windowed || hasDigitOrSymbol(content)
 	}
 	return hasDigitOrSymbol(match[strings.LastIndexAny(match, " \t\r\n")+1:]) || ends && terminated
 }
@@ -223,6 +220,9 @@ func redactStatementPasswords(s string, n *int) string {
 	return b.String()
 }
 
+// sqlLegacyReach is how many bytes past its head the form before the follow-up to FU-01 read a statement (redactStatement).
+const sqlLegacyReach = 1000
+
 // redactStatement replaces the clauses of one statement that name a password. A statement can hold several heads ("grant ... create role ..." without a ";" between them):
 // an IDENTIFIED BY clause counts after the first CREATE or ALTER words or after the target of a GRANT, a PASSWORD literal after the first CREATE or ALTER words.
 func redactStatement(span string, terminated bool, n *int) string {
@@ -243,6 +243,11 @@ func redactStatement(span string, terminated bool, n *int) string {
 		}
 	}
 	end := len(strings.TrimRight(span, " \t\r\n")) // the statement without its trailing blanks
+	// headsBefore is how many heads begin before at.
+	headsBefore := func(at int) int {
+		before, _ := slices.BinarySearchFunc(heads, at, func(h []int, at int) int { return h[0] - at })
+		return before
+	}
 	// A script, a dump or a manual writes the words of a statement in capitals: the clause is shouted when its first word is and the first head of the span or the last head before the
 	// clause is. Only the first head was looked at, so any head word of the prose before a statement ("please grant access, then run: CREATE USER app IDENTIFIED BY '...'") took the
 	// capitals of the statement after it away (third review, found while reproducing TH-01).
@@ -250,25 +255,53 @@ func redactStatement(span string, terminated bool, n *int) string {
 		if len(heads) == 0 || !shouted(firstWord(span[loc[0]:loc[1]])) {
 			return false
 		}
-		before, _ := slices.BinarySearchFunc(heads, loc[0], func(h []int, at int) int { return h[0] - at }) // the heads that begin before the clause
+		before := headsBefore(loc[0])
 		return shouted(span[heads[0][0]:heads[0][1]]) || before > 0 && shouted(span[heads[before-1][0]:heads[before-1][1]])
 	}
-	// A ";" after the clause says that the statement is SQL even where the scan did not see where it ended: a quote that is not SQL's (the apostrophe of "the manager's rights",
-	// the escaped quotes of a JSON or shell string that holds the statement, a PostgreSQL literal that ends in a backslash, which this scan reads as an escaped quote) hides the
-	// ";" that ends it, and the form before the follow-up to FU-01 redacted such a password (third review, TH-01). Only as much is restored as that form read: it read an
-	// IDENTIFIED BY clause after any words, so any ";" after the clause counts; it read a PASSWORD literal only directly after the name and the option words of the statement, so
-	// only a ";" that is the next thing after the literal does (a "password '...' field; ..." of a sentence that has a head word before it stays as written).
-	lastSemicolon := strings.LastIndexByte(span, ';')
+	// The ending of a statement is found by counting quotes, and a quote that is not SQL's (the apostrophe of "the manager's rights" or of a comment, a stray quote, the apostrophe
+	// of a role name) hides the ";" that ends it, so that a quoted word of letters in lower case SQL was a label although a ";" followed it. The form before the follow-up to FU-01
+	// redacted such a password (third review, TH-01). For each head, windowSemicolon says where that form's statement ended, if a ";" ended it: the first ";" whatever the quotes, if it comes before
+	// the next head and within sqlLegacyReach bytes. A clause that lies in a window that a ";" ends is read as that form read it, which is evidence for a quoted literal: for an IDENTIFIED BY
+	// clause, which that form read after any words, and for the PASSWORD literal that stands where that form read it (legacyPassword: directly after the name and the option words).
+	// Whatever this adds, that form redacted too, so it destroys no text that form kept: a PASSWORD literal further from its head is not told from a sentence about a password
+	// field by the ";" ("Create user profiles for the manager's team so that each user sees a password 'hint' field; add a link under it."), and a bare word is not helped at all.
+	windowFrom, windowSemicolon, legacyPassword := make([]int, len(heads)), make([]int, len(heads)), make([]int, len(heads))
+	for i, h := range heads {
+		to := min(len(span), h[1]+sqlLegacyReach)
+		if i+1 < len(heads) {
+			to = min(to, heads[i+1][0])
+		}
+		windowFrom[i], windowSemicolon[i], legacyPassword[i] = h[1], -1, -1
+		if strings.EqualFold(span[h[0]:min(h[0]+5, len(span))], "grant") {
+			// That form read nothing in the statement of a GRANT that has no ON ... TO, and read an IDENTIFIED BY clause only after the target ("Please grant access to the team").
+			windowFrom[i] = len(span) + 1
+			if loc := sqlGrantTarget.FindStringIndex(span[h[0]:to]); loc != nil {
+				windowFrom[i] = h[0] + loc[1]
+			}
+		}
+		if j := strings.IndexByte(span[h[1]:to], ';'); j >= 0 {
+			windowSemicolon[i] = h[1] + j
+		}
+		if sub := sqlLegacyRolePassword.FindStringSubmatchIndex(span[h[0]:to]); sub != nil {
+			legacyPassword[i] = h[0] + sub[2]
+		}
+	}
+	// windowed reports that the clause lies in the statement that the form before read from the nearest head, and that a ";" ends that statement after it; with password set, that it
+	// is the PASSWORD literal that form read in that statement.
+	windowed := func(loc []int, password bool) bool {
+		i := headsBefore(loc[0]) - 1
+		return i >= 0 && loc[0] >= windowFrom[i] && windowSemicolon[i] >= loc[1] && (!password || legacyPassword[i] == loc[0])
+	}
 	var edits [][2]int
 	for _, loc := range sqlIdentifiedBy.FindAllStringIndex(span, -1) {
 		if userFrom >= 0 && loc[0] >= userFrom || grantFrom >= 0 && loc[0] >= grantFrom {
-			if sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated || lastSemicolon >= loc[1]) {
+			if sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated, windowed(loc, false)) {
 				edits = append(edits, [2]int{loc[0], loc[1]})
 			}
 		}
 	}
 	for _, loc := range sqlPasswordLiteral.FindAllStringIndex(span, -1) {
-		if userFrom >= 0 && loc[0] >= userFrom && sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated || semicolonFollows(span, loc[1])) {
+		if userFrom >= 0 && loc[0] >= userFrom && sqlCredential(span[loc[0]:loc[1]], clauseEnds(span, loc[1], end), shoutedClause(loc), terminated, windowed(loc, true)) {
 			edits = append(edits, [2]int{loc[0], loc[1]})
 		}
 	}
@@ -280,7 +313,11 @@ func redactStatement(span string, terminated bool, n *int) string {
 	at := 0
 	for _, e := range edits {
 		if e[0] < at {
-			continue // inside the clause before it ("IDENTIFIED BY PASSWORD 'hash'")
+			// It begins inside the clause before it. That clause can run over its start, and then over its value: an IDENTIFIED BY literal that ends in a backslash is read to the
+			// opening quote of the next literal, and the bare word "password" is a value; the marker already written covers the edit to its end (third review of the fix, TR-01: the
+			// edit was dropped and its value stayed, in a text whose value the form before the fix redacted).
+			at = max(at, e[1])
+			continue
 		}
 		out.WriteString(span[at:e[0]])
 		out.WriteString(marker("password_arg"))

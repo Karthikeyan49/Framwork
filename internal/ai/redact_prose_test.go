@@ -441,14 +441,15 @@ func TestRedactionOfAQuotedPasswordOfLettersNeedsTheEndOfAStatement(t *testing.T
 	}
 }
 
-// TH-01 (third independent review): a quote that is not SQL's, between the head of a statement and its clause, hides the ";" that ends the statement from the scan, and a quoted
-// word of letters in lower case SQL was then a label although a ";" follows it: the apostrophe of "the manager's rights", a comment, a stray quote, the escaped quotes of a
-// JSON, Python or shell string that holds the statement, a PostgreSQL literal that ends in a backslash (which the scan reads as an escaped quote). The form before the follow-up
-// to FU-01 redacted every one of these.
+// TH-01 (third independent review) and its re-check (TR-02, TR-03): a quote that is not SQL's, between the head of a statement and its clause, hides the ";" that ends the
+// statement from the scan, and a quoted word of letters in lower case SQL was then a label although a ";" follows it: the apostrophe of "the manager's rights", a comment, a stray
+// quote, the apostrophe of a role name, the escaped quotes of a JSON, Python or shell string that holds the statement, a PostgreSQL literal that ends in a backslash (which the scan
+// reads as an escaped quote). The form before the follow-up to FU-01 redacted every one of these. The text before the clause may be prose; what ends the statement is a ";".
 func TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon(t *testing.T) {
 	word, other := lowerWord("th01/letters", 9), lowerWord("th01/other", 9)
 	bs := "\\"
 	for name, text := range map[string]string{
+		// IDENTIFIED BY: read after any words, a ";" in the window of 1,000 bytes after the head is evidence
 		"a possessive between the head and the clause":     "create user bob with the manager's rights identified by '" + word + "';",
 		"an apostrophe in a comment line":                  "create user bob -- the team's account\n  identified by '" + word + "';",
 		"a possessive in the prose before the statement":   "Create user accounts for the manager's team. Then run: create user bob identified by '" + word + "';",
@@ -456,16 +457,26 @@ func TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon(t
 		"a clean second statement after a possessive":      "create user a for the owner's use identified by '" + other + "'; create user b identified by '" + word + "';",
 		"the same, a line between the statements":          "create user a for the owner's use identified by '" + other + "';\ncreate user b identified by '" + word + "';",
 		"a JSON string, an identifier with escaped quotes": `{"sql": "create user ` + bs + `"app` + bs + `" identified by '` + word + `';"}`,
-		"a Python string, PASSWORD":                        `cur.execute("alter role ` + bs + `"app` + bs + `" password '` + word + `';")`,
-		"a shell string, PASSWORD":                         `psql -c "alter role ` + bs + `"app` + bs + `" with password '` + word + `';"`,
-		"a PostgreSQL literal that ends in a backslash":    "create role app login password '" + word + bs + "'; select 1;",
 		"a stray double quote":                             `create user bob "identified by '` + word + `';`,
 		"a stray back quote":                               "create user bob `x identified by '" + word + "';",
 		"two dollar signs":                                 "create user bob with cost $$ identified by '" + word + "';",
 		"more users after the clause, one ';' at the end":  "create user a for the owner's use identified by '" + word + "', 'b'@'%' identified by '" + other + "';",
-		"IDENTIFIED BY, the ';' in the next sentence":      "create user bob with the manager's rights identified by '" + word + "'. Then restart; done.",
-		"IDENTIFIED BY, the ';' on the next line":          "create user bob with the manager's rights identified by '" + word + "'\n;",
-		"PASSWORD, the ';' on the next line":               "create role bob with the owner's rights login password '" + word + "'\n;",
+		"the ';' in the next sentence":                     "create user bob with the manager's rights identified by '" + word + "'. Then restart; done.",
+		"the ';' on the next line":                         "create user bob with the manager's rights identified by '" + word + "'\n;",
+		"the clause 900 bytes after the head":              "create user bob with the manager's rights " + strings.Repeat("x ", 450) + "identified by '" + word + "';",
+		"a second head 1,200 bytes after the first":        "Create user accounts for the manager's team. " + strings.Repeat("The page shows the list of orders. ", 35) + "create user bob with the owner's rights identified by '" + word + "';",
+		// PASSWORD: read directly after the name and the option words, as the form before read it, so a quote that is not SQL's before the literal (an escaped identifier, the apostrophe
+		// of a role name) hides nothing from it when a ";" ends the statement
+		"a Python string, an identifier with escaped quotes": `cur.execute("alter role ` + bs + `"app` + bs + `" password '` + word + `';")`,
+		"a shell string, an identifier with escaped quotes":  `psql -c "alter role ` + bs + `"app` + bs + `" with password '` + word + `';"`,
+		"the same, an option after the literal":              `psql -c "alter role ` + bs + `"app` + bs + `" with password '` + word + `' valid until 'infinity';"`,
+		"a JSON string, in role after the literal":           `{"sql": "alter role ` + bs + `"app` + bs + `" with password '` + word + `' in role readers;"}`,
+		// PASSWORD: the same, a literal that the scan reads as an escaped quote, a trailing comment with an apostrophe
+		"a PostgreSQL literal that ends in a backslash":     "create role app login password '" + word + bs + "'; select 1;",
+		"an apostrophe in the name, an option after":        "create user o'brien with password '" + word + "' valid until 'infinity';",
+		"an apostrophe in the name, connection limit after": "create role o'brien login password '" + word + "' connection limit 5;",
+		"an apostrophe in the name, the literal last":       "create role o'brien login password '" + word + "';",
+		"an apostrophe in a comment after the literal":      "create role app login password '" + word + "' -- rotate the app's key;",
 	} {
 		out, n := redactText(text)
 		if n == 0 || strings.Contains(out, word) || strings.Contains(out, other) {
@@ -475,22 +486,72 @@ func TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon(t
 			t.Errorf("%s: not a fixed point: %q", name, again)
 		}
 	}
-	// What the evidence does not reach stays as written. A PASSWORD literal far from the head, with an apostrophe before it and a ";" somewhere after it, is a label of a form
-	// (f33a0b5 read a PASSWORD literal only after the name and the option words of the statement, and kept these: only a ";" that is the next thing after the literal counts); without
-	// a ";" nothing says that it is SQL; a ";" inside the literal is a part of the word.
+	// What the evidence does not reach stays as written (the independent re-check of the fix, TR-02: the first form of this change took any ";" after a PASSWORD literal for
+	// evidence and destroyed these, which neither f33a0b5 nor the form before it destroyed). A PASSWORD literal far from its head, with a ";" after it and an odd quote before it,
+	// is a label of a form: only the shape in which f33a0b5 read it counts. A bare word is never helped by the window. The window ends at the next head and at 1,000 bytes. A ";"
+	// inside the literal is a part of the word, and one before the clause, inside an earlier quoted string, is not one after it.
+	label := "label"
 	for _, keep := range []string{
-		"Create user profiles for the manager's team so that each user sees a password '" + word + "' field; add a link under it.",
-		"Alter role pages for the owner's view show a password '" + word + "' hint; keep the rest.",
-		"Create group chats where the owner's invite has a password '" + word + "' on it; members join with it.",
-		"Create user profiles for the manager's team so that each user sees a password '" + word + "' field.",
-		"Create user records for the manager's team identified by '" + word + "' in the label.",
+		"Create user profiles for the manager's team so that each user sees a password '" + label + "' field; add a link under it.",
+		"Create user profiles for the manager's team so that each user sees a password '" + label + "'; add a link under it.",
+		"Alter role pages for the owner's view show a password '" + label + "' hint; keep the rest.",
+		"Alter role pages for the owner's view show a password '" + label + "'; keep the rest.",
+		"Create group chats where the owner's invite has a password '" + label + "' on it; members join with it.",
+		"Create group chats where the owner's invite has a password '" + label + "'; members join with it.",
+		"Create user form for the manager's team with fields: username 'Name'; password '" + label + "'; role 'Role'.",
+		"Create login screen for the manager's team: email 'Email'; password '" + label + "'; remember me.",
+		"Grant the manager's team read access, and show a password '" + label + "'; save it.",
+		"Create user form for the manager's team with a password '" + label + "'; and a hint identified by '" + label + "'; done.",
+		"Create user form for the manager's team: show the password \"" + label + "\"; save.",
+		"Alter group pages for the owner's team list: name \"Name\"; password \"" + label + "\"; notes \"Notes\".",
+		"Create user records, for the manager's team, identified by email \"" + label + "\"; add more.",
+		"Create user profiles for the manager's team. " + strings.Repeat("The page shows the list of orders and their status. ", 24) + "Show a password '" + label + "'; keep it.",
+		"Create user profiles for the manager's team. " + strings.Repeat("The page shows the list of orders and their status. ", 24) + "Each row is identified by '" + label + "'; keep it.",
+		"create user bob with the manager's rights " + strings.Repeat("x ", 600) + "identified by '" + label + "';",
+		"Create user accounts for the manager's team identified by '" + label + "' and grant read access; done.",
+		// A GRANT with no ON ... TO is no statement: f33a0b5 read nothing in it.
+		"Create user accounts for the manager's team. Please grant access to the team, each user is identified by '" + label + "'; done.",
+		"Create user profiles for the manager's team so that each user sees a password '" + label + "' field.",
+		"Create user records for the manager's team identified by '" + label + "' in the label.",
 		"Create user form with password 'ab;cd' label",
 		"Create user form identified by 'ab;cd' label",
-		// A ";" before the clause, inside an earlier quoted string, is not one after it.
-		"Create user form 'a;b' identified by '" + word + "' label",
+		"Create user form 'a;b' identified by '" + label + "' label",
 	} {
 		if out, n := redactText(keep); out != keep || n != 0 {
 			t.Errorf("%q was changed to %q", keep, out)
+		}
+	}
+}
+
+// TR-01 (independent re-check of the fix of TH-01): a clause can run over the start of the next one. The escape-aware literal of an IDENTIFIED BY clause that ends in a backslash
+// is read to the opening quote of the next literal, and the bare word "password" is a value; the PASSWORD clause then begins inside the first, and the edit that was dropped for
+// that left its value in the text, where the form before the fix redacted it (the first clause was no credential there). One marker covers both, to the end of the second.
+func TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth(t *testing.T) {
+	first, second := lowerWord("tr01/first", 9), alnum("tr01/second", 12)
+	bs := "\\"
+	for name, c := range map[string]struct {
+		text    string
+		secrets []string
+	}{
+		"an IDENTIFIED BY literal that ends in a backslash, then a PASSWORD literal": {"create user a identified by '" + first + bs + "' password '" + second + "';", []string{first, second}},
+		"the same after a possessive": {"create user bob with the manager's rights identified by '" + first + bs + "' password '" + second + "';", []string{first, second}},
+		"double quotes":               {`create user a identified by "` + first + bs + `" password "` + second + `";`, []string{first, second}},
+		"the bare word password is the value, the ';' hidden":  {"create user x with the manager's rights identified by password '" + second + "';", []string{second}},
+		"the bare word password is the value, the ';' visible": {"create user x identified by password '" + second + "';", []string{second}},
+		"in capitals": {"CREATE USER a IDENTIFIED BY '" + first + bs + "' PASSWORD '" + second + "';", []string{first, second}},
+		"the bare word password is the value, in capitals": {"CREATE USER x IDENTIFIED BY PASSWORD '" + second + "';", []string{second}},
+	} {
+		out, n := redactText(c.text)
+		if n != 1 {
+			t.Errorf("%s: %d replacements, want one marker over both clauses: %s", name, n, out)
+		}
+		for _, s := range c.secrets {
+			if strings.Contains(out, s) {
+				t.Errorf("%s: a value survives: %s", name, strings.NewReplacer(first, "<FIRST>", second, "<SECOND>").Replace(out))
+			}
+		}
+		if again, m := redactText(out); again != out || m != 0 {
+			t.Errorf("%s: not a fixed point: %q", name, again)
 		}
 	}
 }
@@ -522,20 +583,6 @@ func TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse(t *testing.T) {
 	} {
 		if out, n := redactText(keep); out != keep || n != 0 {
 			t.Errorf("%q was changed to %q", keep, out)
-		}
-	}
-}
-
-func TestSemicolonFollows(t *testing.T) {
-	for _, c := range []struct {
-		text string
-		to   int
-		want bool
-	}{
-		{"abc;", 3, true}, {"abc ;", 3, true}, {"abc \t\r\n ;", 3, true}, {"abc x;", 3, false}, {"abc", 3, false}, {"", 0, false}, {"abc;def", 4, false}, {"abc ,;", 3, false},
-	} {
-		if got := semicolonFollows(c.text, c.to); got != c.want {
-			t.Errorf("semicolonFollows(%q, %d) = %v, want %v", c.text, c.to, got, c.want)
 		}
 	}
 }
@@ -574,6 +621,10 @@ func TestStatementScanIsLinear(t *testing.T) {
 		{"grant a on b", strings.Repeat("grant a on b ", 4000)},
 		{"heads of every kind", strings.Repeat("create role a grant on b create user c grant ", 1500)},
 		{"many short statements", strings.Repeat("create user a; ", 4000)},
+		// the window of each head and the shape of the PASSWORD literal (independent re-check of the fix of TH-01)
+		{"one head, many clauses", "create user a " + strings.Repeat("identified by 'abcd' ", 3000)},
+		{"many role statements, an odd quote in each", strings.Repeat("create role o'b login password 'abcdef' ", 1500)},
+		{"heads and clauses with long runs of blanks", strings.Repeat("create user a identified by 'abcd'"+strings.Repeat(" ", 40), 1200)},
 	} {
 		if took := timeOf(c.text); took > 50*baseline {
 			t.Fatalf("%s: %d bytes took %s, prose of 49,500 bytes took %s", c.name, len(c.text), took, baseline)
