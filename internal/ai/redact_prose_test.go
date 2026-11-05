@@ -534,12 +534,12 @@ func TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth(t *testing.T) {
 		secrets []string
 	}{
 		"an IDENTIFIED BY literal that ends in a backslash, then a PASSWORD literal": {"create user a identified by '" + first + bs + "' password '" + second + "';", []string{first, second}},
-		"the same after a possessive": {"create user bob with the manager's rights identified by '" + first + bs + "' password '" + second + "';", []string{first, second}},
-		"double quotes":               {`create user a identified by "` + first + bs + `" password "` + second + `";`, []string{first, second}},
+		"the same after a possessive":                          {"create user bob with the manager's rights identified by '" + first + bs + "' password '" + second + "';", []string{first, second}},
+		"double quotes":                                        {`create user a identified by "` + first + bs + `" password "` + second + `";`, []string{first, second}},
 		"the bare word password is the value, the ';' hidden":  {"create user x with the manager's rights identified by password '" + second + "';", []string{second}},
 		"the bare word password is the value, the ';' visible": {"create user x identified by password '" + second + "';", []string{second}},
-		"in capitals": {"CREATE USER a IDENTIFIED BY '" + first + bs + "' PASSWORD '" + second + "';", []string{first, second}},
-		"the bare word password is the value, in capitals": {"CREATE USER x IDENTIFIED BY PASSWORD '" + second + "';", []string{second}},
+		"in capitals":                                          {"CREATE USER a IDENTIFIED BY '" + first + bs + "' PASSWORD '" + second + "';", []string{first, second}},
+		"the bare word password is the value, in capitals":     {"CREATE USER x IDENTIFIED BY PASSWORD '" + second + "';", []string{second}},
 	} {
 		out, n := redactText(c.text)
 		if n != 1 {
@@ -583,6 +583,59 @@ func TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse(t *testing.T) {
 	} {
 		if out, n := redactText(keep); out != keep || n != 0 {
 			t.Errorf("%q was changed to %q", keep, out)
+		}
+	}
+}
+
+// The edges of the evidence that restores what the form before the follow-up to FU-01 read (redactStatement; the second form of the fix of TH-01). The independent re-check of that
+// form mutated each of them and the tests above let these through: the 1,000 bytes of the window, a clause that begins where the target of a GRANT ends, a clause that stands before
+// that target, a PASSWORD literal in double quotes, of a GROUP or a LOGIN, of more than 20 characters, a second PASSWORD literal that is not where that form read it, an edit inside
+// another edit and two edits that touch. Every text has a quote that is not SQL's, so that the ";" which ends the statement is hidden from the scan and only the window can tell.
+func TestRedactionOfAQuotedPasswordOfLettersWhereTheFormBeforeReadItAndNotBeyond(t *testing.T) {
+	word, long, label := lowerWord("r2/edge", 9), lowerWord("r2/long", 30), "label"
+	rest := " bob with the manager's rights identified by '" + word + "'"
+	// the ";" that ends the statement stands at byte n after the head: the form before read the first 1,000 bytes, so byte 999 is inside and byte 1,000 is not
+	semicolonAt := func(n int) string { return "create user" + rest + strings.Repeat(" ", n-len(rest)) + ";" }
+	for name, text := range map[string]string{
+		"the ';' is byte 999 after the head":                      semicolonAt(999),
+		"a clause that begins where the target of a GRANT ends":   "grant select on the owner's t to identified by '" + word + "';",
+		"a GROUP statement":                                       "create group o'brien login password '" + word + "';",
+		"a LOGIN statement":                                       "alter login o'brien with password '" + word + "';",
+		"a literal in double quotes":                              `create role o'brien login password "` + word + `";`,
+		"a literal of more than 20 characters":                    "create role o'brien login password '" + long + "';",
+		"a second PASSWORD literal that is not where it was read": "create role o'brien login password '" + word + "' valid until 'infinity' and a password '" + label + "' field;",
+	} {
+		out, n := redactText(text)
+		if n == 0 || strings.Contains(out, word) || strings.Contains(out, long) {
+			t.Errorf("%s: the password survives: %s", name, strings.NewReplacer(word, "<W>", long, "<L>").Replace(out))
+		}
+		if again, m := redactText(out); again != out || m != 0 {
+			t.Errorf("%s: not a fixed point: %q", name, again)
+		}
+	}
+	// What that form did not read stays as written: a ";" beyond its 1,000 bytes, a clause between a GRANT and its target (it read an IDENTIFIED BY clause after the target only), and a
+	// PASSWORD literal that is not where it read one.
+	for name, keep := range map[string]string{
+		"the ';' is byte 1,000 after the head":    semicolonAt(1000),
+		"a clause between a GRANT and its target": "create user a with the owner's rights, grant identified by '" + label + "' on t to u;",
+	} {
+		if out, n := redactText(keep); out != keep || n != 0 {
+			t.Errorf("%s: %q was changed to %q", name, keep, out)
+		}
+	}
+	if out, _ := redactText("create role o'brien login password '" + word + "' valid until 'infinity' and a password '" + label + "' field;"); !strings.Contains(out, "password '"+label+"' field;") {
+		t.Errorf("a second PASSWORD literal that is not where the form before read one was redacted: %s", out)
+	}
+	// An edit that lies inside the one before it is covered by that marker, to its end; two edits that touch are two markers.
+	for name, c := range map[string]struct {
+		text, want string
+		n          int
+	}{
+		"a PASSWORD literal inside a double quoted IDENTIFIED BY literal": {`create user a identified by "x password '` + word + `' y";`, "create user a " + marker("password_arg") + ";", 1},
+		"two clauses that touch": {"create user a identified by '" + word + "'password '" + long + "';", "create user a " + marker("password_arg") + marker("password_arg") + ";", 2},
+	} {
+		if out, n := redactText(c.text); out != c.want || n != c.n {
+			t.Errorf("%s: %d replacements, got %q, want %q", name, n, out, c.want)
 		}
 	}
 }
