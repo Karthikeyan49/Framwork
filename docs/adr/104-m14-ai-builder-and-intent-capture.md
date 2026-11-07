@@ -758,7 +758,8 @@ without the change; the reviewers' own probes were run against the fixed code by
 
 15. **Corrections after the independent review of items 8 to 14 ([report](../verification/TAKEOVER_FIXES_INDEPENDENT_REVIEW.md), pinned at `0155f7b`, 2026-11-03;
     PASS WITH FINDINGS: no HIGH, five MEDIUM, seven LOW).** The reviewer did not write the fixes and changed no code; its probes were deleted. Each finding below was
-    reproduced here before it was changed, and each change has a test that fails without it. The changes are the integrator's and are not re-verified by a reviewer.
+    reproduced here before it was changed, and each change has a test that fails without it. The changes are the integrator's; the second independent review ([report](../verification/TAKEOVER_FOLLOWUP_INDEPENDENT_REVIEW.md),
+    pinned at `f33a0b5`) reviewed them afterwards, and its findings are item 16.
 
     a. **TF-01 (MEDIUM): the password rule took words out of ordinary requests.** The rule of item 8 (`password_arg`) redacted any word of four letters after `identified by`
     ("Each customer is identified by email address."), after `machine ... password` ("The machine learning model validates the password strength"), any quoted word after
@@ -822,8 +823,9 @@ without the change; the reviewers' own probes were run against the fixed code by
 
 16. **Corrections after the second independent review ([report](../verification/TAKEOVER_FOLLOWUP_INDEPENDENT_REVIEW.md), pinned at `f33a0b5`, 2026-11-04; PASS WITH
     FINDINGS: no HIGH, one MEDIUM, eight LOW).** The reviewer did not write the changes under review and changed no product code; its probes were deleted. Each finding was
-    reproduced here before it was changed, and each change has a test that fails without it (the negative controls are named below). The changes are the integrator's and are
-    not re-verified by a reviewer.
+    reproduced here before it was changed, and each change has a test that fails without it (the negative controls are named below). The changes are the integrator's; the third
+    independent review ([report](../verification/TAKEOVER_THIRD_INDEPENDENT_REVIEW.md), pinned at `05575d4`) reviewed them afterwards, and its findings are item 17, which also corrects
+    statements of this item in place (each says "item 17").
 
     a. **FU-01 (MEDIUM): the statement scan of item 15 a let through passwords that the rule before it redacted.** It read SQL through a closed list of the words that may stand
     before `PASSWORD` (`WITH LOGIN CONNECTION LIMIT 5`, `IN ROLE`, `VALID UNTIL`, `ROLE`, `ADMIN` and `SYSID` left the password in: 35 of the reviewer's 100 role statements), had no
@@ -853,17 +855,20 @@ without the change; the reviewers' own probes were run against the fixed code by
     `grant a on b ` 8,000 times took more than 20 s. Only the first `GRANT` is looked at now (a later one has a target only where the first one has). Twenty-one shapes from 12 KB to
     1.4 MB then cost time in proportion to their size (four times the size, three to five times the time; the slowest 3.7 microseconds a byte, the largest text 2.4 s), and
     `TestStatementScanIsLinear` fails on the old form (11.6 s against 91 ms for prose of the same size; its limit is 50 times the cost of prose measured in the same run, so it holds
-    with `-race`, which the unit gate uses, and on a busy host). **Three losses of my first form were found by comparing it with `f33a0b5` before the gate, not by the review.** (1) A quoted password of letters only was a label unless the clause ended
+    with `-race`, which the unit gate uses, and on a busy host). **Three losses of my first form were found by comparing it with `f33a0b5` before the gate, not by the review.** (1) A quoted password of letters only (no digit and none of `@!#$%^&*+/=`, item 17 d) was a label unless the clause ended
     the text or a `;` ended the statement, so `psql -c "ALTER USER postgres PASSWORD 'changeme'"`, a JSON value, a list of arguments, a call of code and a code span with such a password
     were not redacted, which `f33a0b5` redacted (nine shapes tried; the closing quote above is the answer). The comparison was then made systematic: 77,760
-    generated contexts (eight verbs, six clauses, five literal forms, nine endings, four wrappers, three kinds of secret, three cases) through both redactors, and the operator and
+    generated contexts (eight verbs, six clauses, five literal forms, nine endings, four wrappers, three kinds of secret, three cases; the generator is not in the tree, item 17 e) through both redactors, and the operator and
     `.netrc` families. It found (2) the same loss in SQL in capitals that has text after the literal (the capitals above are the answer) and (3) the operators: `'password' => 'secret'` and
-    `dbPassword := "changeme"` were no longer redacted (item 16 b says what was done). **What `f33a0b5` redacted and this tree does not:** a quoted password of letters only in SQL that is in lower case or mixed case and has neither a `;` nor a
+    `dbPassword := "changeme"` were no longer redacted (item 16 b says what was done). **What `f33a0b5` redacted and this tree does not:** (the third review found this list incomplete, item 17 a, c and g, and the class wider than "letters" and
+    "letters only" in this item, which mean no digit and none of the eleven characters `@!#$%^&*+/=`, item 17 d) a quoted password of letters only in SQL that is in lower case or mixed case and has neither a `;` nor a
     closing quote after the literal (`create user app identified by 'changeme'.`, followed by a full stop, a word or a line; it is the same text as the label `Create user accounts
     identified by 'email'.`), a bare word of letters followed by a closing quote (`mysql -e "CREATE USER app IDENTIFIED BY changeme"`; `f33a0b5` redacted it by accident), a quoted word of
     letters after `==` (`if token == 'changeme'`, item 16 b), and the `.netrc` forms that a sentence can imitate when the password is a word of letters
-    (`default login anonymous password changeme`, `machine host.example.com password changeme`, item 16 b). Everything else that the 77,760 contexts and the operator family
-    differ in is a gain (1,448 groups of contexts that `f33a0b5` left in and this tree redacts: a password with a digit or a symbol in a statement without `;`, `$$` and
+    (`default login anonymous password changeme`, `machine host.example.com password changeme`, item 16 b). This item first said that everything else that the 77,760 contexts and the operator family
+    differ in is a gain; **that is not so** (item 17 e: beyond the named classes `05575d4` leaked 7,290 texts of the third review's generator that `f33a0b5` redacted (closed by the fix of item 17 a) and keeps
+    `<prefix><6 or 7 digits>`). What the 77,760 contexts and the operator family showed as a gain, not reproduced since the generator is not in the tree (item 17 e): 1,448 groups of contexts that
+    `f33a0b5` left in and this tree redacts (a password with a digit or a symbol in a statement without `;`, `$$` and
     double quotes, `OR REPLACE`, a bulk statement, a statement longer than 1,000 bytes). **Not fixed**, open before and after this change in the review's three tables, or found by a
     probe of mine:
     `SET PASSWORD FOR 'u'@'h' = PASSWORD('...')` and `= '...'`, the old password after `REPLACE` (MySQL, Oracle), `IDENTIFIED BY VALUES '...'`, MariaDB `IDENTIFIED VIA plugin USING
@@ -875,20 +880,22 @@ without the change; the reviewers' own probes were run against the fixed code by
     b. **FU-02 (LOW): the narrower rules still destroyed ordinary text, two classes of it new against both older tables.** The `.netrc` forms that a sentence can imitate need a value
     that looks like a credential: `default login USER password WORD` at the start of a line (seven of the review's lines began so; the follow-up had fixed the sentence of its message
     and left the line start) and a host with a dot and no login ("Each machine web01.corp.example.com password rotates every 30 days") need a quoted value or one with a digit or a
-    symbol; the full form `machine HOST login USER password WORD` keeps any word. A comparison (`==`) redacts a quoted literal that has a digit or a
+    symbol (a bare word followed by an apostrophe is read as quoted: `Each machine web01.corp.example.com password rotation's owner is the admin.` is destroyed, as it was at `f33a0b5`; item 17 e); the
+    full form `machine HOST login USER password WORD` keeps any word. A comparison (`==`) redacts a quoted literal that has a digit or a
     symbol and nothing else (`if password == "admin" then ...` and `Warn when token == "expired"` are conditions on a state). A declaration (`:=`) and a hash rocket (`=>`) redact any quoted
     literal, as the first review asked (TF-09): `'password' => 'secret'` and `dbPassword := "changeme"` are how configuration and code hold a password, and the review's two sentences for them
     (`Set password := "required" for new users.`, `The password => "hidden" mapping in the form.`) are pseudo-code in prose, destroyed again. The first form of this change took the
     review's direction for all three and lost real passwords; the comparison with `f33a0b5` showed it. The list of formats grew by what
-    the review named (`x509`, `ed25519`, `ed448`, `curve25519`, `-or-more`, `-or-fewer`, `-times`, `-uses`, `-bearer`, `HMAC-SHA256`, `TLS1.3`, a size with a decimal). Of the 43 sentences
+    the review named (`x509`, `ed25519`, `ed448`, `curve25519`, `-or-more`, `-or-fewer`, `-times`, `-uses`, `-bearer`, `HMAC-SHA256`, `TLS1.3`, "a size with a decimal", which is only a decimal after a prefix of the list such as `TLS1.3`: `The token is 1.5-hour.` is destroyed as before, item 17 e; the digits after
+    every prefix grew from five to seven, which keeps `<prefix><6 or 7 digits>` that `f33a0b5` redacted, item 17 c). Of the 43 sentences
     that the review lists as destroyed and kept by `11a4ee4`, 30 are kept now and 13 are not; of its nine format sentences (the review names shapes, not always the sentence), eight are
     kept. **What stays destroyed, by design or for want of a rule:** eight commands that stand in prose and cannot be told from the command (`curl -u username:password`, `curl --user
     USER:PASSWORD`, `mysql ... -pretty`, `mongo -pretty`, `mongosh -pretty`, `docker login -password-stdin`, `sshpass -p option`, `wget --password option`); `Create login screen with
     password "show/hide" icon` (a quoted literal with a symbol after `CREATE LOGIN`); `Create user records identified by 4471 and name` (a bare word with a digit); `Show the machine
     api.example.com login bob password rotation date` (the full `.netrc` form); the two pseudo-code sentences of the operators above; and `The token is v4.public.` (a value with a digit that
-    is not on the closed list). **The price, measured against `f33a0b5`:** a password of letters after `==` in quotes, and on a `default login USER password WORD` line or a `.netrc` entry
+    is not on the closed list; the class is wider than these sentences, item 17 b and e). **The price, measured against `f33a0b5`** ("letters": item 17 d): a password of letters after `==` in quotes, and on a `default login USER password WORD` line or a `.netrc` entry
     without a login, is not redacted (a word of letters there is a word, as it has been after `:` and `is` since RT-01 and RT-02); the other direction destroys the sentences above. Evidence:
-    `redact_prose_test.go` (68 requests, labels and descriptions that stay as written, against 37 at `f33a0b5`; 25 sentences about formats), and the mutants of item 16 a for
+    `redact_prose_test.go` (66 requests, labels and descriptions that stay as written, against 37 at `f33a0b5`, not the 68 that this item first said, item 17 e; 25 sentences about formats), and the mutants of item 16 a for
     this change (the loose `.netrc` rule removed or without its shape check, the comparison without its rule, a declaration or a hash rocket with or without one, names taken off the list)
     are killed.
 
@@ -935,18 +942,280 @@ without the change; the reviewers' own probes were run against the fixed code by
     added before or after a segment, its last character taken away, upper case, an encoded slash, a newline, an empty segment, the path cut after the segment, a trailing slash, an extra or a
     doubled segment: at least 150) and compares by that, so an extra alternative such as `proposals-x` is found (`TestAIPOSTAllowlistAcceptsExactlyTheRegisteredPOSTRoutes`; with the alternative
     added it fails); the catalog case "a half in the member name" says that `strictKeys` refuses it as well, so that only the two value cases need the new check. **Not changed:**
-    `TestRedactionOfAStatementKeepsItsName` guards the design of the scan, not TF-01 (it passes against the rule it replaced).
+    `TestRedactionOfAStatementKeepsItsName` guards the design of the scan, not TF-01 (it passes against the rule it replaced). **Survivors found by the third review (item 17 f):** the allowlist test
+    does not find every extra alternative (`|revoke`, `|export-proposals` and a hyphen in the application id pass it), and the order test of `bootstrap.sh` passes with `rm -rf .local/toolchains/gox` and
+    with the line turned into a comment.
 
     i. **FU-09 (LOW): the TS-01 reproduction could not pass under a fix that refuses the cancel.** `m.signal` fails the test on any status but 200, so a fix that answers the cancel 409 (the
     instance waits for its outstanding outcome, nothing is stranded) failed it although the invariant held. The cancel is sent with `m5Call` now: a 409 is a pass and any other status but 200
     fails with its body. Executed once against the unfixed tree on the isolated stack (`FRAMEWORK_REPRODUCE_TS01=1`): it fails as before, with the message that the plan quotes (`TS-01: 1
-    invocation(s) of a CANCELLED instance stay SENDING or UNKNOWN and the reconcile is answered 409 ...`); not executed against a fix, because none exists.
+    invocation(s) of a CANCELLED instance stay SENDING or UNKNOWN and the reconcile is answered 409 ...`); not executed against a fix, because none exists. A 409 passes whatever its cause
+    (item 17 f).
 
     j. **A flaky unit test, found by the gate and not by the review.** The unit step of the gate failed once, in `TestACanceledCallIsChargedTheReservedOutput`: it cancelled the run after a fixed 60 ms, and the work before
-    the first provider call takes about 50 ms with the race detector. Both it and the 50 ms deadline of a subtest of `TestRunPatchBudgets` were already flaky at `f33a0b5` (5 of 100 and 5 of 40 runs with `-race` on an idle
-    host); the redaction of the document that `patchInput` does is 14% slower with the race detector since item 16 a (2% in a plain build: the `.netrc` rule for forms that a sentence imitates, and a larger password value),
+    the first provider call took about 50 ms with the race detector on the host of that gate (medians of 45.8 ms at `f33a0b5` and 55.9 ms at `a76aa7c`; 33 to 35 ms on the host of the third review: the figure depends on
+    the host, item 17 e). Both it and the 50 ms deadline of a subtest of `TestRunPatchBudgets` were already flaky at `f33a0b5` (5 of 100 and 5 of 40 runs with `-race` on an idle
+    host); the redaction of the document that `patchInput` does is slower with the race detector since item 16 a (this item first said 14%, and 2% in a plain build: the `.netrc` rule for forms that a sentence imitates, and
+    a larger password value; the third review measured +29% to +36% under `-race` in 9 runs and +0 to +5% in a plain build, and the table of the plan, 378 to 471 ms for 400 strings, is +24.6%: item 17 e),
     and they failed 10 of 100 and 31 of 40. The tests wait for the provider call and give the deadline 400 ms after the input is built (`2d38b30`): 0 failures in 100 idle runs and 60 loaded runs. A test that cancels or times
     out a run must wait for the call, not for a fixed time. The cost is documented in [the plan](../migration/LINE_INTEGRATION_PLAN.md), not removed.
+
+17. **Corrections after the third independent review ([report](../verification/TAKEOVER_THIRD_INDEPENDENT_REVIEW.md), pinned at `05575d4`, 2026-11-04; changes of 2026-11-05;
+    PASS WITH FINDINGS: no HIGH, one MEDIUM, seven LOW).** The reviewer did not write the changes under review and changed no product code, test or document; its probes were deleted. The MEDIUM
+    (TH-01) and a second finding of the same kind that was made while TH-01 was reproduced (TH-09, not the review's) were reproduced here before they were changed and were fixed **in two steps**: a
+    first form (`abd00d3`) was checked by an independent re-check (the report of the re-check <<RECHECK>>), which found that it was not monotone (TR-01, HIGH), that it destroyed ordinary text that
+    neither `f33a0b5` nor `05575d4` destroys (TR-02, MEDIUM), that it left a wider residual than was stated (TR-03, MEDIUM), and statements and tests that did not back it (TR-04, TR-05, LOW); a second
+    form (`45edf24`) answers them, and these documents describe that code (a). Each change has tests that fail without it (the negative controls are named in j). The seven LOW findings of the review are
+    documented and not changed, under the rule of this round (fix MEDIUM and above, with tests and negative controls; document LOW), except that the statements of the documents that TH-05 names are
+    corrected in place (e). Each documented LOW finding is the owner's or the next integrator's to schedule; none is scheduled. The changes are the integrator's. <<RECHECK>>
+
+    a. **TH-01 (MEDIUM) and TH-09: a quote that is not SQL's hid the `;` that makes a quoted password of letters SQL, and forms that `f33a0b5` redacted reached the model; fixed in two steps.**
+    Item 16 a says that a quoted literal is a password when a `;` ended the statement. The scan that finds the end of a statement counts quote characters from the first word after the head, so a quote
+    that belongs to something other than SQL opens a "quote" that SQL does not, the `;` after the literal is read as inside it, the statement runs to the end of the text and is not "terminated", and a word
+    of letters is then a label (no `;`, no closing quote right after it, not in capitals, no digit). `f33a0b5` ended a statement at the first `;`, whatever the quotes, and a quoted literal in a clause
+    that it read was a password whatever its letters. Three causes, executed by the review (a generated value of 12 letters; the same rows with a digit in it are redacted by both): (1) an apostrophe or
+    another stray quote between the head and the clause (`create user bob with the manager's rights identified by '<S>';`, a comment line `-- the team's account`, `Create user accounts for the
+    manager's team. Then run: create user bob identified by '<S>';`, a stray `"`, a back quote or `$$`); (2) the escaped quotes of a JSON, Python or shell string that holds the statement
+    (`{"sql": "create user \"app\" identified by '<S>';"}`, `cur.execute("alter role \"app\" password '<S>';")`); (3) a PostgreSQL literal that ends in a backslash (`create role app login password
+    '<S>\'; select 1;`), which the scan reads as an escaped quote. One apostrophe in an early statement also turns the parity of every quote after it, so the later statements of the text, clean ones too,
+    lose their `;` (rows 3, 4b and 4c of the review). Of the 31,030 texts of the review's SQL generator that `f33a0b5` redacted and `05575d4` leaked, 23,740 are the classes that item 16 a and b name and
+    **7,290 were not named**: every one has a `;` after the literal and none is in capitals (the review's breakdown: 5,585 with an apostrophe in the words between the head and the clause, 375 with the
+    escaped quotes of an embedding string, 1,330 with a literal that ends in a backslash; the re-run here reproduced the total). The odds are lower than those of FU-01 (a stray quote or a
+    backslash-escaped quote in the same statement, a password that is a word, SQL that is not in capitals); embedded SQL in JSON, Python or a shell string with a quoted identifier is the likeliest way to
+    meet it.
+
+    **TH-09 (MEDIUM by the same rule; found by the integrator while TH-01 was reproduced, not by the review): a head word of the prose took the capitals of a later statement away.** A quoted literal is a
+    password without a `;` or a closing quote when the head of the statement and the first word of its clause are in capitals (item 16 a). The head that was asked was the first head of the span, and where
+    a sentence before the statement holds a head word the span begins there, so a lower case `grant`, `create user` or `alter role` of the prose decided: `Please grant access to the team, then run: CREATE USER
+    bob IDENTIFIED BY '<S>' and tell me.` was redacted by `f33a0b5` and reached the model at `05575d4` (executed with `grant`, `create user` and `alter role` in the prose, with a PASSWORD clause, and with two
+    statements; the controls without a head word in the prose, with a `;` between the prose and the statement, and with a `;` at the end of the statement hold). A clause is shouted now when its first word is in
+    capitals and the first head of the span **or the last head that begins before the clause** is (`shoutedClause`; the heads are collected once and searched by bisection, `headsBefore`). This part is the
+    same in both forms.
+
+    **First step: the first form (`abd00d3`).** A `;` after the clause counted as the end of the statement where the scan did not see one: for an `IDENTIFIED BY` clause any `;` after it in the span
+    (`lastSemicolon`), for a `PASSWORD` literal a `;` that is the next non-blank character after it (`semicolonFollows`). Its design principle was "restore what `f33a0b5` read and no more", and it was
+    thought monotone by construction, because it only added an `OR` term and a way to be shouted. A broader attempt before it (any `;` after the clause for both clauses) was rejected before the commit: a
+    probe of ordinary words showed that it destroyed `Create user profiles for the manager's team so that each user sees a password 'hint' field; add a link under it.` and two sentences like it (7 of 7
+    words each, P1, P4 and P5 of b) that neither `f33a0b5` nor `05575d4` destroys, although the SQL differential preferred it (no regression outside the named classes: the integrator's measurement of a
+    variant that is not in the tree). Measured as they were, the first form's figures were: regressions against `f33a0b5` that item 16 does not name 7,290 -> 90, all regressions 31,030 -> 23,830 and gains
+    76,618 -> 85,803 on the review's SQL generator (296,384 texts); the ordinary-text corpora of the review unchanged except two lines of this ADR (lines 862 and 863 at `05575d4`) redacted again; the
+    integrator's price table (P1 to P9 in b) showing P1, P4 and P5 kept; eleven mutants of the new code, each killed by the tests of that form (17 statements and 8 texts that stay, 5 statements and 2 texts that stay, and
+    `TestSemicolonFollows` with 8 cases, which went with `semicolonFollows`). They were true, and they were not enough.
+
+    **What the independent re-check found in the first form** (the report of the re-check; the integrator reproduced its decisive probes on `abd00d3`; the figures below are those of the re-check's own
+    generators and probes, which are not in the tree).
+    **TR-01 (HIGH): the first form was not monotone, and a value that `05575d4` redacted reached the model.** An `IDENTIFIED BY` literal that ends in a backslash is read by the escape-aware
+    `passwordValue` to the opening quote of the next literal, so its match runs over the start of a following `PASSWORD` clause (the bare word `password` as the value of `IDENTIFIED BY` does the same); the
+    new evidence credited that first clause, and the assembly of the edits dropped every edit that began inside the one before it (`if e[0] < at { continue }`), although its value lies beyond the first
+    match: `create user a identified by '<U>\' password '<T>';` with a digit in `<T>` is redacted in `<T>` by `05575d4` (which leaks `<U>`) and in `<U>` by the first form (which leaks `<T>`). The re-check's
+    generator found it unaided: 41 of 155,850 secrets in 100,000 texts, and 18 of 62,394 in 40,000. The defect is older than the first form (`create user x identified by password '<T>';` with a visible `;`
+    leaks in `f33a0b5`, `05575d4` and the first form), but the first form widened its reach to every hidden `;`.
+    **TR-02 (MEDIUM): the first form destroyed ordinary text that `f33a0b5` and `05575d4` both keep.** A `;` directly after a quoted label counted, and so did any later `;` of the span for `IDENTIFIED BY`. In
+    the re-check's price table (29 templates, 16 ordinary words each) the first form destroyed all 16 words of 12 templates (Q1, Q3, Q4, Q5, Q6, Q9, Q13, Q14, Q15, Q17, Q19, Q21): the sentences of P1, P4 and P5
+    with the `;` directly after the label (`Create user profiles for the manager's team so that each user sees a password '<w>'; add a link under it.`), a list of fields with `;` between, a label in double
+    quotes, a bare word and a quote before the `;`, a clause 1,200 bytes after its head. In a mixture of 100,000 ordinary sentences of the re-check's templates the first form destroyed 15,366, against 8,684
+    (`f33a0b5`) and 11,945 (`05575d4`), and 1,865 of them were destroyed by the first form and by neither older version. The integrator's own price table had kept one more word between the label and the `;`
+    (P1, P4, P5), which is why it showed nothing.
+    **TR-03 (MEDIUM): residual (b) was wider than stated.** It was stated as an apostrophe in a role name with option words after `PASSWORD`. The same leak occurs for a quoted identifier of a JSON, Python or
+    shell string: `psql -c "alter role \"app\" with password '<S>' valid until 'infinity';"` is redacted by `f33a0b5` and leaks in `05575d4` and in the first form for every shape of letters (the first form
+    closed the contexts in which the `;` follows the literal directly, rows 5 to 7 of the review, and no more). On the re-check's generator (40,000 texts) 251 of the 4,441 secrets that `f33a0b5` redacted and
+    the first form leaked fell in no class that item 16 a or the first form's residual list names.
+    **TR-04 and TR-05 (LOW):** statements of the integrator's notes, of a code comment and of the first text of this item that the tree or the measurements did not back ("monotone by construction", "the change
+    does not widen TH-02", "restore what `f33a0b5` read and no more", residual (b) as an apostrophe in a role name, "the 90 are one shape", which is true on the review's generator and not on the re-check's, a comment
+    that described the dropped edit as lying inside the first clause, and a row of a table that cannot be reproduced from the tree); and tests that did not pin the new code (no test had a clause whose match
+    runs over the next one, and the idempotence property checks a fixed point, not that the new text redacts at least what the old text did). The statements are corrected in these documents and in the
+    comments of the second form; the second form has a test for the overlap, and the tree has no test that compares the redactor with the previous form (the generator that finds such a violation is the
+    re-check's).
+
+    **Second step: the second form (`45edf24`)** replaces the evidence and the edit assembly of the first (`sqlStatementEnd` and `clauseEnds` are byte-identical to `05575d4`; `git diff --numstat
+    860e9c7..45edf24`: +69/-12 in `redact.go`). (1) **The edits of a statement are assembled as a union** (TR-01): an edit that begins inside the one before it extends the marker already written to its end
+    (`at = max(at, e[1])`) instead of being dropped, so one marker covers both clauses. (2) **The evidence of a `;` restores what `f33a0b5` read, bounded, as additional evidence** (TR-02, TR-03). For each head
+    `windowSemicolon` finds where the statement of `f33a0b5` ended: the first `;` after the head, whatever the quotes, if it comes before the next head and within 1,000 bytes (`sqlLegacyReach`); the window of
+    a `GRANT` starts after its `ON ... TO` target, and a `GRANT` without one has none (`f33a0b5` skipped it). The evidence counts for a **quoted literal only** (the new argument `windowed` of `sqlCredential`
+    is used in its quoted branch only, so a bare word is never helped), for an `IDENTIFIED BY` clause (which `f33a0b5` read after any words), and for a `PASSWORD` literal only where `f33a0b5`'s own shape matches
+    it (`sqlLegacyRolePassword`, its regular expression copied: directly after `CREATE|ALTER USER|ROLE|GROUP|LOGIN`, the name and the option words `with login nologin [un]encrypted [no]superuser createdb
+    createrole createuser inherit replication bypassrls`). (3) **Capitals from the first or the nearest head** (TH-09), as in the first form.
+
+    **The invariants it was built to have.** (1) Monotone against `05575d4`: the evidence is an extra `OR` term that only adds redactions, and the union extends a marker instead of dropping an edit, so a value
+    that `05575d4` redacts is redacted in a single pass. (2) No new destruction against `f33a0b5`, except the capitals rule: what the evidence adds is a quoted literal that `f33a0b5` also read in a statement
+    that a `;` ended. Both are design rules checked by generators, not proofs. The measured results are in j: on the re-check's generator 2 monotone violations in 155,850 secrets and 2 in 62,394 (a
+    second-pass accident, i), and in ordinary text one kind of new destruction, the capitals rule widened by the nearest head (i).
+
+    **The contract, and its measured violation rate.** Whatever `f33a0b5` redacted in a statement that a `;` ends, the tree redacts, with named exceptions (no `;` at all, bare words, `==`, the loose `.netrc`
+    forms, a `;` before the clause, beyond 1,000 bytes or after the next head). The contract is **not exact**. The integrator's predicate (a statement of `f33a0b5` is cut at the first `;` whatever the quotes, at
+    the next head and 1,000 bytes after its head, with its head regular expression, which has no `OR REPLACE`, and a `GRANT` after its target), applied to the re-check's generator, finds among the secrets
+    that `f33a0b5` redacts and the tree leaks (12,750 of 155,850 in run1; 5,169 of 62,394 in run3) those whose clause lies in such a statement: **325 in run1 and 133 in run3, 0.21% of the secrets in both**. In
+    run3, 90 of the 133 are one form, an `IDENTIFIED BY` literal of letters that ends in a backslash (`'<S>\' ...;`): the tree's clause match is escape-aware and runs past the `;`, so the window sees no `;`
+    after it (MySQL reads a backslash before a quote as an escape, so such a literal is not a valid MySQL string; whether any dialect has it as a password was not verified). The other 43 are a long tail (7
+    of them the same form with a digit or a symbol in the value) that combines, in the logged examples, a head that `f33a0b5` did not have (`CREATE OR REPLACE`), several statements and quotes.
+
+    **Not to be repeated.** A third approach was measured and removed before the second form was committed: making the escaped quotes of a JSON, Python or shell string (`\"` outside a literal) open no
+    quote in `sqlStatementEnd`. It cured TR-03, and it changes which texts `05575d4` redacted by the luck of a miscounted quote: on the re-check's generator it made 1,004 monotone violations in 100,000 texts
+    (453 in the 40,000 of run3), 361 texts that `05575d4` changed and the tree left unchanged (168), and 863 texts in which the tree makes fewer replacements than `05575d4` (383); these are the
+    integrator's runs of a variant that is not in the tree, and its logs are not either. A fix of the quote parity looked right on every named case. The scan is untouched; the second form covers the
+    quoted-identifier family wherever `f33a0b5`'s shape matches (`PASSWORD` directly after the name and the option words, any option after the literal).
+    **Evidence:** j. **What stays open:** i.
+
+    b. **TH-02 (LOW): a quoted word after `password` at a distance from the head is destroyed when a `;` stands later; documented, not changed.** `f33a0b5` read a `PASSWORD` literal only directly after
+    the name and the option words of the head, within 1,000 bytes. The scan of item 16 a reads it anywhere in the statement, and the statement runs to the first `;` outside quotes or to the end of the text,
+    so a quoted word that has a digit or a symbol is a password at any distance, and a quoted word of letters is one when a `;` stands anywhere after it, 600 bytes later or in another sentence.
+    Executed by the review (seven ordinary words of letters per template, destroyed by `f33a0b5` / by `05575d4`): `Create user profiles so that each user sees a password '<w>' field; add a link under
+    it.` 0 / 7, the same with the `;` in the next sentence or 600 bytes later 0 / 7, `Alter role pages so that the form has a password '<w>' field; keep the rest.` and `Create group chats where the owner
+    sets a password '<w>' on the invite; members join with it.` 0 / 7 each, a word with a digit and no `;` (`Create user profiles so that each user sees a password '<w>2' field.`) 0 / 7; with no `;` and no digit 0 / 0; directly after the name
+    (`Create user form with password '<w>' field; save it.`) 7 / 7. Item 16 b names `Create login screen with password "show/hide" icon` (a symbol); the class is wider (any distance, a digit, a later
+    `;`). Impact: the request text of an application builder loses words to a marker in a form that `f33a0b5` kept. **The first form widened it, and the second form does not.** The first form took a `;`
+    directly after a `PASSWORD` literal for evidence, so the sentences of P1, P4 and P5 with the `;` directly after the label were destroyed (16 of 16 words in the re-check's price table, TR-02); the
+    integrator's price probe had put one more word between the label and the `;`, which is why it showed nothing. The second form counts a `;` only where `f33a0b5`'s own shape matches the literal: in the
+    re-check's price table (j) it destroys in this class exactly what `05575d4` destroys (P2 and Q1b, the same sentence without the apostrophe: 16 of 16 words, kept by `f33a0b5`). The integrator's price probe (seven ordinary words per
+    template, `hint confirm label reset strength optional forgot`; destroyed of 7; the broader attempt of a is the last column):
+
+    | | template | `f33a0b5` | `05575d4` | first form `abd00d3` | second form `45edf24` | broader attempt, not committed |
+    |---|---|---|---|---|---|---|
+    | P1 | `Create user profiles for the manager's team so that each user sees a password '<w>' field; add a link under it.` | 0 | 0 | 0 | 0 | 7 |
+    | P2 | the same without the apostrophe (TH-02 itself) | 0 | 7 | 7 | 7 | 7 |
+    | P3 | P1 without the `;` | 0 | 0 | 0 | 0 | 0 |
+    | P4 | `Alter role pages for the owner's view show a password '<w>' hint; keep the rest.` | 0 | 0 | 0 | 0 | 7 |
+    | P5 | `Create group chats where the owner's invite has a password '<w>' on it; members join with it.` | 0 | 0 | 0 | 0 | 7 |
+    | P6 | `Create user records for the manager's team identified by '<w>' in the label; add more.` | 7 | 0 | 7 | 7 | 7 |
+    | P7 | `Create user accounts identified by '<w>'; the manager's note is free text.` (the apostrophe after the clause) | 7 | 7 | 7 | 7 | 7 |
+    | P8 | `Create user records for the manager's team identified by '<w>'; add more.` | 7 | 0 | 7 | 7 | 7 |
+    | P9 | `Grant the manager's team read access, and show a password '<w>' field; save it.` | 0 | 0 | 0 | 0 | 0 |
+
+    P6 and P8 are destroyed again as `f33a0b5` destroyed them (i); P2 is TH-02 as it was. **Not changed:** the review's directions (bound the distance between the head and a `PASSWORD` literal, or require
+    the option words as before; decide "terminated" as in TH-01) are the window of 1,000 bytes and the closed list of option words of `f33a0b5` that FU-01 replaced (item 16 a), so either is a
+    design decision and not a repair. The second form uses both only as additional evidence for what `f33a0b5` redacted (a); it does not apply them to the evidence of `05575d4` that destroys the P2
+    sentences, so TH-02 is unchanged by it.
+
+    c. **TH-03 (LOW): the closed list of formats keeps `<prefix><6 or 7 digits>`, which `f33a0b5` redacted; documented, not changed.** Item 16 b says that the list "grew by what the review named (`x509`,
+    `ed25519`, ... a size with a decimal)". In `proseSpecification` the digits after a prefix grew from `[0-9]{0,5}` to `[0-9.]{0,7}` for every prefix, not only for the new ones. Executed by the review
+    (the 39 prefixes of the list at `f33a0b5`, with and without a hyphen: 78 forms and 390 texts for each number of digits, after "The password is", "the admin password is ... and it rotates", "The token
+    is", "The secret was" and "The credentials are"; run on `05575d4` by the review and again on the second form with the same figures; neither form touches the pattern): the value was kept by the tree and redacted by `f33a0b5` in 0 of 390 texts for 4, 5 and 8 digits and in **390 of 390 for 6 and for 7**. So
+    "the password is ps1234567" (also `es`, `hs`, `rs`, `md`, `des`, `sso`, `tls`, `ssl`, `base`, `iso` and the others followed by six or seven digits) is not redacted. A prefix and a number is a common shape
+    of a weak password; the `is` connector only. No test pins the upper bound (the review's mutant X03, `{0,9}`, survives). **The review's direction:** `[0-9]{0,5}(?:\.[0-9]{1,3})?`, which keeps `TLS1.3`
+    and takes the extra digits away.
+
+    d. **TH-04 (LOW): the class that the tree no longer redacts is wider than "letters only"; corrected in the text, not in the code.** Every lost class of item 16 a and b (a quoted word in SQL, a bare
+    word, a quoted word after `==`, the loose `.netrc` forms) was described as a word of letters. The test (`hasDigitOrSymbol`) is **no digit and none of the eleven characters `@!#$%^&*+/=`**; a value with
+    `-`, `_`, `.`, `~`, `?`, a bracket, `<`, `>`, `,`, `:`, `|` or a quote is a word to it. Executed by the review (12 characters; `create user app identified by '<S>'.`, `mysql -e "CREATE USER app IDENTIFIED BY
+    <S>"`, `if token == '<S>' then`, `default login anonymous password <S>`, `machine host.example.com password <S>`): the shapes letters, lower case, upper case, letters with one of `~?()[]{}<>,.:|-_` and
+    two words and a hyphen are redacted by `f33a0b5` and leak now; the shapes with a digit and with one of the eleven symbols are redacted by both. A random URL-safe token without a digit (the alphabet
+    `A-Za-z-_`) is such a word, and a password with `~` or `?` is one. No test uses `$` as the only symbol (the review's mutant X01 survives). Items 16 a and b say so now, and "letters" in this Amendment
+    means this class. **The review's other direction, not taken:** count every character that is not a letter as a symbol in the SQL and `==` rules (it redacts more values and so also more words of sentences).
+
+    e. **TH-05 (LOW): statements of the documents that the tree or the measurements did not back. Corrected in place; each corrected spot says "item 17 e".** (1) Item 16 b said "68 requests, labels and
+    descriptions that stay as written, against 37 at `f33a0b5`": the slice of `TestRedactionKeepsOrdinaryTextThatUsesTheWordsOfTheCommandRules` has **66** entries at `05575d4`, at `abd00d3` and at `45edf24`, and 37 at
+    `f33a0b5` (counted by a script over its string literals and by `awk`, by the review and again here); the 25 sentences about formats are right. (2) Item 16 j and the plan said that the redaction
+    of short strings is "14% slower with the race detector" (2% in a plain build), and the handoff that it is "19 times slower than in a plain build (23 against 1.2 microseconds a byte)" and that a rule added to
+    the table "can cost 10% of the redaction time under it". The third review
+    measured (400 short strings, its own three mixes, `f33a0b5` and `05575d4` alternated in one process, best of rounds): **+29% to +36% under `-race`** (the time of `05575d4` over that of `f33a0b5` was 1.287 to
+    1.357 in 9 runs; prose only 1.29 and 1.30, forms of the rules only 1.34 and 1.36, mixed 1.32 to 1.33) and **+0 to +5% in a plain build** (0.994 to 1.051 in 10 runs, noise about 5%, consistent with "about
+    2%"). The plan's own table (378 to 471 ms for 400 strings) is +24.6%. The 19 times is `f33a0b5` on the reviewer's mix (400 ms under `-race` against 20.8 ms in a plain build), not `05575d4` (529 to 548 ms,
+    25 to 26 times). The plan's split of the 93 ms (59, 29 and 3 ms) is not reproduced: under `-race`, on prose, the review measured (ms for 400 strings) the command rule 69.7 to 101.4, the full `.netrc` rule
+    22.2 to 32.1, the statement scan 14.6 to 39.9 and the loose `.netrc` rule 23.1. The handoff's "10%" is not verified (the review states no share). The direction (slower, and slower under the race detector that the unit gate uses) is right; the figures are the
+    reviewer's and were not measured again here. (3) Item 16 b said that the loose `.netrc` forms "need a quoted value or one with a digit or a symbol". A bare word followed by an apostrophe is read as quoted (the
+    optional closing quote of `passwordValue` takes it, and `bareSecretOrQuoted` sees a quote as the last byte): `Each machine web01.corp.example.com password rotation's owner is the admin.` and `The machine
+    srv.local password policy's age is 90 days.` are destroyed, by `f33a0b5` too (executed by the review and again here). (4) Item 16 b said that the list of formats grew by "a size with a decimal". Only a
+    prefix of the list takes a decimal (`TLS1.3`); `The token is 1.5-hour.`, `0.5-second`, `2.5-day`, `90.5-minute` and `12.5-char` are destroyed as before (the unit alternative has no decimal). (5) Item 16 a
+    said that everything else that the 77,760 contexts and the operator family differ in is a gain. It is not: beyond the named classes `05575d4` leaked 7,290 texts of the review's generator that `f33a0b5`
+    redacted (TH-01; on that generator the second form leaves none of them outside the named classes, a and j) and keeps `<prefix><6 or 7 digits>` (TH-03). Where items 16 a and b, the plan, the handoff and the ledger define the lost class as "letters" or "letters only", it
+    is the class of d. (6) The generator of the 77,760 contexts and the "1,448 groups" of item 16 a are not in the tree: the claim stays as the previous integrator's measurement, neither reproduced nor refuted
+    (the third review could not run it); the review's own generator (296,384 SQL texts) is condensed in its appendix and was run again here (j). (7) The "about 50 ms" of work before the first provider call (item 16
+    j, the plan, the handoff) is host dependent: medians of 45.8 and 55.9 ms on the host of the second round, 33 to 35 ms (90th percentile 36 to 38, maximum 45) on the host of the review, where the old forms of the two
+    tests failed 0 of 140 idle runs (56 of 60 and 58 of 60 under load); the change of `2d38b30` stands. Not a defect, noted by the review: the "3.7 microseconds a byte" and the "largest text 2.4 s" of item 16 a
+    are figures of the previous host (2.69 microseconds a byte on the host of the review; at 1.4 MiB it took 1.81 s for `grant a on b` repeated to 3.89 s for `mysql -pxxxx` repeated, so 2.4 s is not the time of the
+    slowest shape; the time is linear, and a request carries 256 KiB at most, 0.72 s). The counts of the documents that did hold (section d of the review): 20 of 20 hash tokens of the added lines are commits
+    and say what the document claims, 18 of 18 test names exist, 2,340 statements, 25 format sentences, 30 Go packages with tests, 16 script tests, 19 frontend test files; the review could not count the 126
+    frontend tests or check the figures of the gate record (no vitest, no Docker).
+
+    f. **TH-06 (LOW): three tests do not detect what they are credited with; documented, not changed.** (1) `TestAIPOSTAllowlistAcceptsExactlyTheRegisteredPOSTRoutes` (item 16 h: "so that an extra
+    alternative such as `proposals-x` is found"): its neighbours are made from the registered paths (a character added or removed, upper case, an encoded slash, a newline, an empty or extra segment), and an
+    extra alternative of an unrelated word is not a neighbour: with `|revoke` added after `reject`, with `|export-proposals` at the top level and with a hyphen allowed in the application id the test
+    **passes** (executed by the review; `proposals-x` and an application id of 30 to 40 characters are killed). The allowlist guards a request body for a route that does not exist, so the impact is small,
+    but "exactly" is more than the test proves. (2) The order test of `scripts/bootstrap.sh` in `scripts/runtime-env.test.mjs` (item 16 h) compares the first textual positions of `rm -rf .local/toolchains/go`
+    and `tar -xzf`: `rm -rf .local/toolchains/gox`, and the same line turned into a comment, both pass (16 of 16 tests, executed by the review); the `.env` order tests do not have this gap in effect, because
+    the review's mutations of the mode (a wrong mode, a chmod that never runs, a commented chmod) are killed by the IS-03 test of the final mode. (3) `tests/integration/m10_ts01_test.go` (item 16 i): a 409
+    to the cancel returns before anything is checked, whatever its cause (the body is not read, a stale version would pass too); read, not run. The review gives no fix direction;
+    each survivor is a mutation that a test should kill.
+
+    g. **TH-07 (LOW): parts of the new redactor code that no test pins, and one defect of the same kind; documented, not changed.** Seven mutants of the review's own (not among the 30 of item 16 a; each one
+    change, the redaction tests of `internal/ai` run) **survived**: `hasDigitOrSymbol` without `$` (X01); the loose `.netrc` default entry not anchored to the start of the line (X02); the closed list with nine
+    digits instead of seven (X03); `sqlLiteral` never reading a `$$` literal (X04); `)` also closing a clause (X05); the loose `.netrc` host without the dot requirement (X06); `LOGIN` not a head noun, so that
+    `CREATE LOGIN ... WITH PASSWORD` is not a statement (X08). X07, X09, X10, X11 and X12 are killed. A future change can undo these parts unseen. **A defect found by reading and then executed by the review
+    (its probe `TestZZDollarBareWord`, not in the tree):** `sqlLiteral` looks for the first `$$` of the whole match and not of the literal, so a **bare** password that holds `$$` twice and ends with `$$` (`create user x identified by
+    <w>$$<w>$$ and more`, lower case, no `;`) is read as a dollar-quoted literal whose content (`<w>`) has no digit and no symbol: `f33a0b5` redacts it (the `$` is a symbol), `05575d4`, the first form and the second form leak the
+    first word (executed again on all three; in capitals with a `;` it is redacted). Exotic, but a form that the previous table redacted, and no test reaches it. **The review's direction:** decide "quoted" from the first
+    byte of the value, not from a search in the match.
+
+    h. **TH-08 (LOW, informational): forms that neither redactor redacts and item 16 a does not list.** Executed by the review with a generated value of letters and digits: every form that item 16 a lists as "Not
+    fixed" does leak in both (so the list is true), and these leak too and are not listed there: `mysql --user=root --password <S> orders` (the long option with a space), `redis-cli AUTH <S>` and `AUTH app <S>`,
+    `ssh-keygen -N '<S>'`, `openssl enc -pass pass:<S>`, `htpasswd -nb`, a `.netrc` `default password <S>` and `machine localhost password <S>` (no dot, no login), a `default login USER password <S>` that does
+    not begin its line (after `$ `, in a sentence, in a JSON value), and a password with a symbol that URL syntax reserves inside `https://user:<S>@host/`. Item 16 a says "closed lists" and does not claim to
+    be complete; this is what the closed lists leave today.
+
+    i. **What the second form leaves open, stated plainly.** (a) **The named classes of item 16 a and b stay**: lower or mixed case SQL with no `;` at all (`create user bob identified by '<S>' and
+    restart.`, row 15 of the review, and the same after a head word of the prose), a bare word followed by a closing quote, a quoted word of letters after `==`, the loose `.netrc` forms; and, since the second
+    form bounds its evidence as `f33a0b5` read, a clause that is further than 1,000 bytes from its head or beyond the next head (the first form took any later `;` of the span). (b) **A `PASSWORD` literal
+    that is not directly after the name and the option words of `f33a0b5`'s shape** (words outside its list before the keyword, a trailing comment between, prose between), in a statement whose `;` a quote
+    hides, leaks, as in `f33a0b5` and `05575d4`. (c) **The second-pass parity accident.** On the re-check's generator 2 of 155,850 and 2 of 62,394 secrets (4 of 218,244) are redacted by `05575d4` and
+    leaked by the second form. They are explained: in a text with three or more statements, stray quotes and an `IDENTIFIED BY` literal that ends in a backslash, `05575d4` leaves the closing quote of the
+    second literal in the text after its first pass, which flips the quote parity of the next pass (the table is applied again until nothing changes) and so credits a clause of an earlier statement; the
+    union covers that quote, and the second pass finds nothing (the integrator's analysis, verified with the exact text of run3). In run1 `f33a0b5` leaks both secrets too; in run3 it leaks one and redacts the
+    other. (d) **The capitals rule's false positives are a little wider**, because the nearest head counts: a shouted heading before a shouted label (`... GRANT ACCESS ON REPORTS TO MANAGERS - Show the
+    PASSWORD 'optional' label - Then continue.`, Q19) is destroyed by the second form and by neither older form: 177 of the 100,000 sentences of the re-check's mixture (1,865 for the first form), all of this
+    kind, and one template of 29 (16 of 16 words); `05575d4` already destroys such a label when no prose stands before the heading (Q20). (e) **A label destroyed again, as `f33a0b5` destroyed it:** an
+    `IDENTIFIED BY '<w>'` label in a sentence with a head word before it, an odd number of quotes and a `;` after it within 1,000 bytes (P6 and P8 of b; 1,556 of the 100,000 sentences of the mixture are
+    destroyed by `f33a0b5` and by the second form and kept by `05575d4`). (f) **TH-02 to TH-08** (b to h) are documented; TH-02 is unchanged by the second form. (g) Of the 15 rows of the review's TH-01
+    table, rows 1 to 11 (with 4b and 4c) are redacted for every shape of letters, rows 12 to 14 are controls that hold, and row 15 is the named class of (a). (h) **The contract's measured violations**
+    (item 17 a): an `IDENTIFIED BY` literal that ends in a backslash, an `OR REPLACE` head inside the window of an earlier head, and the rest of the long tail: 325 of 155,850 and 133 of 62,394 secrets, 0.21%. By the
+    re-check's classifier (how it names a class is in its appendix) 10,655 of the 12,750 secrets of run1 and 4,295 of the 5,169 of run3 that `f33a0b5` redacts and the second form leaks fall in classes that
+    item 16 a or the integrator's residual list names, and 2,095 and 874 do not (the first form: 7,747 named and 3,245 not named of 10,992 in run1). The column is larger than the first form's because the
+    second form no longer takes any later `;` of the span as evidence, which is the price of removing the new destruction. What the 2,095 and 874 are was not analysed group by group here; the contract's
+    exceptions include clauses that item 16 a did not name. Everything in this list is the owner's or the next integrator's to schedule.
+
+    j. **The evidence, the tests and the negative controls of the second form.** The measurements are the integrator's, made with scratch copies of the redactor at `f33a0b5`, `05575d4` and `45edf24` and with
+    the generators of the re-check (100,000 texts with 155,850 secrets of eight shapes of value, "run1"; 40,000 texts with 62,394 secrets, "run3") and of the third review; neither the generators nor the logs
+    are in the tree. Secrets of the generator, counted by what the three redactors do with them:
+
+    | run | form | `f33a0b5` redacts, the tree leaks | `f33a0b5` redacts, `05575d4` leaks | **`05575d4` redacts, the tree leaks** | `f33a0b5` leaks, the tree redacts | texts that `05575d4` changed and the tree left unchanged | texts with fewer replacements than `05575d4` |
+    |---|---|---|---|---|---|---|---|
+    | run1 | first form `abd00d3` | 10,992 | 25,284 | 41 | 43,786 | 0 | 1 |
+    | run1 | the scan change tried, not shipped | 12,645 | 25,284 | 1,004 | 40,918 | 361 | 863 |
+    | run1 | **second form `45edf24`** | 12,750 | 25,284 | **2** | 40,185 | **0** | 3 |
+    | run3 | first form `abd00d3` | 4,441 | 10,223 | 18 | 17,527 | 0 | 0 |
+    | run3 | the scan change tried, not shipped | 5,143 | 10,223 | 453 | 16,388 | 168 | 383 |
+    | run3 | **second form `45edf24`** | 5,169 | 10,223 | **2** | 16,081 | **0** | 1 |
+
+    Fixed point, determinism, valid UTF-8 and no panic: 0 violations in every run, and in the re-check's property probe (`TestRCProperty`, not in the tree: 100,000 texts through the three redactors). **The review's SQL generator** (296,384 texts, each a
+    statement around a generated password), second form: both redact 66,101, both leak 129,280, regressions against `f33a0b5` 23,740, gains 77,263, **regressions that item 16 a and b do not name: 0** (`05575d4`:
+    58,811 / 129,925 / 31,030 / 76,618 / **7,290**; the first form: 66,011 / 120,740 / 23,830 / 85,803 / **90**, measured by the integrator and again by the re-check on the commit); the 23,740 are the
+    classes that the documents name, unchanged. **Ordinary text.** The re-check's price table (29 templates, 16 ordinary words each, destroyed by `f33a0b5` / `05575d4` / the form under test): the first form
+    destroys 16 of 16 words in 12 templates that neither older form destroys (item 17 a), the second form in one (Q19, i). In the second form P1, P4, P5, Q1, Q3 to Q7, Q9, Q9b, Q13 to Q17 and Q21 are kept by all three;
+    P2, Q1b, Q18 and Q20 are destroyed by `05575d4` and by the form and kept by `f33a0b5`; P6, P8, Q8, Q10, Q11 and Q22 are destroyed by `f33a0b5` and by the form and kept by `05575d4` (restored by design:
+    `f33a0b5` read an `IDENTIFIED BY` clause after any words); Q12 (a label in capitals) is destroyed by all three. The re-check's mixture of 100,000 ordinary sentences, destroyed by `f33a0b5` / `05575d4` /
+    the form: 8,684 / 11,945 / 15,366 for the first form and 8,684 / 11,945 / 13,678 for the second; destroyed by the form and by neither older form 1,865 and 177; destroyed by `f33a0b5` and the form and kept
+    by `05575d4` 1,556 for both; destroyed by `05575d4` and kept by the form 0 for both. The corpora of the review (repository prose, near misses, requests, sentences, windows), run again on the second form
+    with the review's probes against a snapshot of the 332 markdown files of `05575d4` (38,590 non-blank lines), are identical to `05575d4`, except that two lines of this ADR (lines 838 and 862 at
+    `05575d4`; the first form redacted lines 862 and 863) are redacted again, as `f33a0b5` redacted them: 29,568 near misses (destroyed by `f33a0b5` 27,282, by the tree 13,413, by the tree only 0), 199
+    requests, the 43 sentences (30 kept, 13 destroyed) and the format sentences (8 of 9 kept), the windows of 4,000 and 16,000 bytes, TH-02 to TH-05 (b, c, e).
+
+    **The tests** (all in `redact_prose_test.go`): `TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon` (24 statements that must be redacted, among them the review's rows 1 to 11 with 4b
+    and 4c, a quoted identifier with an option after the literal and the apostrophe of a role name; 23 texts that must stay as written, among them P1, P3, P4 and P5, the same sentences with the `;` directly after
+    the label, a list of fields, a bare word and a quote before the `;`, a clause 1,200 bytes after its head, a `GRANT` with no `ON ... TO`, a `;` inside the literal and a `;` before the clause inside an
+    earlier quoted string), `TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth` (7 cases: an `IDENTIFIED BY` literal that ends in a backslash and the bare word `password` as the value, in lower case, with
+    double quotes and in capitals; one marker over both clauses), `TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse` (5 statements, 2 texts that stay); `TestStatementScanIsLinear` has three new shapes
+    (one head with many clauses, many role statements with an odd quote in each, clauses followed by long runs of blanks); ten new fragments in the idempotence property (`TestRedactionIsIdempotentOnMixedFragments`
+    in `redact_shapes_test.go`; the shipped test runs 6,000 texts, and a run of 200,000 through `REDACT_PROPERTY_RUNS` passed with them, in 61.5 s: the integrator's run). `TestSQLStatementEnd` is unchanged. Run
+    against the product code of `05575d4` the new tests fail: 23 of the 24 statements of the first test leak, 6 of the 7 overlap cases leak, 4 of the 5 statements of the TH-09 test leak; against the product
+    code of `abd00d3`: 5 of the 24 statements leak and 14 of the 23 texts that must stay are changed, all 7 overlap cases leak, and the TH-09 test passes. The redaction tests of `internal/ai` pass in a plain
+    build (6.1 s).
+
+    **The negative controls:** 17 mutants of the new code, each applied to `internal/ai/redact.go`, the redaction tests run, the file restored with `git checkout` and proved with `git diff --quiet`; none failed
+    to compile; **all 17 killed**: W01 (`IDENTIFIED BY` loses the window evidence), W02 (`PASSWORD` takes it without `f33a0b5`'s shape), W03 (`PASSWORD` takes none), W04 (the window is not cut at the next head),
+    W05 (not bounded to 1,000 bytes), W06 (a `;` inside the literal counts), W07 (a `GRANT` without its target is a statement), W08 (only the first head's window), W09 and W10 (the union removed; the smaller
+    end), W13 (a bare word is helped), W14 (the wrong group of the shape), W15 (`IDENTIFIED BY` needs the `PASSWORD` shape), T08 to T11 (capitals variants). The killers: the first new test (W01 to W08, W13 to W15),
+    the overlap test (W09 and W10, also W01 and W15), the TH-09 test (T08 to T10) and `TestRedactionOfAQuotedPasswordOfLettersNeedsTheEndOfAStatement` (T11). The first form's eleven mutants (T01 to T11) were
+    all killed too, and the first form was still wrong: no test and no mutant had an overlap, a second pass, or ordinary sentences with the `;` directly after the label. T01 to T07 mutated code that the second
+    form no longer has.
 
 **Residuals after Amendment C, stated plainly.**
 
@@ -965,8 +1234,15 @@ without the change; the reviewers' own probes were run against the fixed code by
   `derived.sensitive: []` and `aspects: []` for changes that were never classified), AO-04 (326 invisible or format characters still pass the rule for model text, the
   supplement variation selectors among them) and AO-05 (the model's free text is stored and returned to every `ai.read` holder unredacted; the document states that output
   is not filtered, this names the consequence).
-- Items 8 to 14 above were reviewed by the independent review of the takeover fixes (`0155f7b`); its findings are item 15, fixed by the integrator and not re-verified by a
-  reviewer. Item 15 and everything else that followed it were reviewed by the second independent review (`f33a0b5`); its findings are item 16, fixed by the integrator and not
-  re-verified by a reviewer. Item 6 and 7 before them were reviewed in the third pass of the merge review. The red-team reports judge the tree they were pinned to (`11a4ee4`).
-- The redactor stays a mechanical filter with closed lists: the forms that item 16 a lists as not fixed leave a password in, and the sentences that item 16 b lists as destroyed lose
-  their words. Each review of it has found both kinds; none of its claims is that it is complete.
+- Items 8 to 14 above were reviewed by the independent review of the takeover fixes (`0155f7b`); its findings are item 15. Item 15 and everything else that followed it were
+  reviewed by the second independent review (`f33a0b5`); its findings are item 16. Item 16 and everything else that followed it were reviewed by the third independent review
+  of the takeover line ([report](../verification/TAKEOVER_THIRD_INDEPENDENT_REVIEW.md), `05575d4`, not the third pass of the merge review named below); its findings are item 17:
+  TH-01 is fixed by the integrator in two steps, with TH-09 that the integrator found while reproducing it; an independent re-check of the first step (the report of the re-check <<RECHECK>>) found
+  TR-01 to TR-05, which the second step answers; the seven LOW findings are documented (TH-05 corrected in place). <<RECHECK>> Item 6 and 7 before them were reviewed in the
+  third pass of the merge review. The red-team reports judge the tree they were pinned to (`11a4ee4`).
+- The redactor stays a mechanical filter with closed lists: the forms that item 16 a lists as not fixed and item 17 h lists leave a password in, so do the values that item 17 c and g
+  list (`<prefix><6 or 7 digits>` after "is", a bare password with `$$` twice) and the rest of the class that item 17 d defines (no digit and none of `@!#$%^&*+/=`, in the forms named
+  there and in the residuals of item 17 i), and the sentences that item 16 b and item 17 b list as destroyed lose their words. Each review of it has found both kinds (the third
+  found a form that `f33a0b5` redacted and the tree leaked, TH-01, and sentences that `f33a0b5` kept and the tree destroys, TH-02), and the re-check of the fix found them again in the first form of the fix
+  (TR-01 and TR-02). The contract of the second form, that whatever `f33a0b5` redacted in a statement that a `;` ends is redacted, is a design rule with a measured violation rate (0.21% of the secrets of
+  the re-check's generator, item 17 a), not an invariant; none of the claims about the redactor is that it is complete.
