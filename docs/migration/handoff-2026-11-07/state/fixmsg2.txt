@@ -1,0 +1,42 @@
+fix(ai): the redactor restores what f33a0b5 read as bounded evidence, destroys no text that f33a0b5 kept, and covers a clause that runs over the next to its end (second form of TH-01 and TH-09; TR-01 to TR-03)
+
+The first form of the fix for TH-01 (abd00d3) was checked by an independent re-check, which found (drafts of agent R, reproduced here on abd00d3):
+TR-01 (HIGH) it was not monotone: an IDENTIFIED BY literal that ends in a backslash is read to the opening quote of the next literal, its match runs over
+the start of a following PASSWORD clause, and the edit assembly dropped the second edit although its value lies beyond the first match, so a value
+that 05575d4 redacted leaked (41 of 155,850 and 18 of 62,394 generated secrets in two runs); TR-02 (MEDIUM) any ";" after a quoted label counted, which destroyed ordinary
+sentences that neither f33a0b5 nor 05575d4 destroyed (16 of 16 words in each of 12 of the 29 templates of the re-check's price table; 1,865 of 100,000 sentences of its mixture);
+TR-03 (MEDIUM) a quoted identifier of a JSON, Python or shell string with an option after the PASSWORD literal still leaked.
+
+The second form changes the evidence from "a ';' follows" to "f33a0b5 read this clause in a statement that a ';' ends", which is additive and bounded:
+- the edits of a statement are assembled as a union: an edit that begins inside the one before it extends the marker already written to its end;
+- for each head the statement that f33a0b5 read is rebuilt (the first ';' whatever the quotes, the next head, 1,000 bytes after the head; a GRANT after its
+  ON ... TO target, none without one); a quoted literal in it is evidence for an IDENTIFIED BY clause (f33a0b5 read it after any words) and for a PASSWORD literal
+  only where f33a0b5's own shape matches it (directly after the name and the option words); a bare word is never helped; nothing existing is changed, so a
+  redaction of 05575d4 cannot be removed by it; whatever it adds, f33a0b5 redacted too;
+- the capitals of a statement come from the first head or the nearest head before the clause (TH-09), as in the first form.
+A third approach was measured and removed before this commit: making the escaped quotes of a JSON or shell string open no quote in the scan of the
+statement end. It cured TR-03 and changed which texts 05575d4 redacted by the luck of a miscounted quote: 1,004 monotone violations in 100,000 texts.
+
+Measured (scratch packages of f33a0b5, 05575d4 and this tree; the figures and logs are in the integrator's notes):
+- the third review's SQL generator (296,384 statements around generated passwords): regressions against f33a0b5 that ADR104 item 16 does not name 7,290 -> 0;
+  all regressions 31,030 -> 23,740 (the named classes); gains 76,618 -> 77,263;
+- the re-check's generator (100,000 texts, 155,850 secrets; and 40,000 texts, 62,394 secrets): secrets that 05575d4 redacted and the tree leaks 41 and 18 (first
+  form) -> 2 and 2 (second form), texts that 05575d4 changed and the tree leaves unchanged 0; the four are explained (a second pass sees the quote parity that a
+  leftover quote of 05575d4 changed; f33a0b5 leaks one of the two of each run as well);
+- ordinary text: the re-check's mixture of 100,000 sentences destroyed 1,865 -> 177 by the tree and by neither older form (all of one kind: a shouted
+  heading before a shouted PASSWORD label, the capitals rule that 05575d4 has); the 29 templates of the price table 0 except that one; the third review's near misses, requests,
+  sentences and windows are unchanged;
+- the contract (whatever f33a0b5 redacted in a statement that a ';' ends, the tree redacts), measured: 325 of 155,850 and 133 of 62,394 secrets (0.21%) are
+  violations; 90 of the 133 are an IDENTIFIED BY literal that ends in a backslash. It is a design rule with a rate, not an invariant.
+- idempotence at 200,000 runs with the new fragments, and 100,000 texts through three redactors (fixed point, determinism, UTF-8, panics): no violation.
+
+Tests: TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon (24 statements that must be redacted, 23 texts that must stay as
+written), TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth (7), TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse (5 and 2),
+three new shapes in TestStatementScanIsLinear, ten fragments in the idempotence property. Against the product code of 05575d4 the first test leaks 23 of 24,
+the second 6 of 7, the third 4 of 5; against abd00d3 the first leaks 5 of 24 and changes 14 of the 23 texts that must stay, the second leaks 7 of 7.
+Negative controls, each run and restored (git checkout, git diff --quiet), none failing to compile: 17 mutants of the new code (the window evidence removed
+or widened for either clause, not cut at the next head, not bounded to 1,000 bytes, a ';' inside the literal counted, a GRANT without its target taken for a
+statement, the first head's window only, the union removed or shortened, a bare word helped, the wrong group of the old shape, the capitals variants), all killed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WeE8nbfq7KzFRguv23DL7L

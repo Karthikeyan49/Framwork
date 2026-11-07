@@ -1,0 +1,22 @@
+start 07:39:21
+build exit=0 07:39:22
+r2_quick exit=0 07:40:11
+rc_quick_C exit=0 07:40:12
+rc_quick_F exit=0 07:40:13
+rc_quick_B (new side = 05575d4 for the ZZ helpers) exit=0 07:40:13
+rc_run1_C exit=0 07:43:13
+rc_run3_C exit=0 07:44:25
+rc_contract_run1 exit=0 07:46:32
+rc_contract_run3 exit=0 07:47:23
+rc_run1_F exit=0 07:50:22
+mut_r2 exit=1 07:56:48
+redact.go clean after mutants 07:56:48
+cost_C exit=0 08:03:16
+mixture_C exit=0 08:04:07
+mixture_F exit=0 08:04:59
+prop_C exit=0 08:08:31
+prose_B exit=0 08:09:47
+prose_C exit=0 08:11:03
+idem200k exit=0 08:12:04
+linear_race exit=0 08:12:22
+done 08:12:22

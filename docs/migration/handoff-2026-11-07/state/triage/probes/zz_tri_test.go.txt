@@ -1,0 +1,29 @@
+package zzdiff
+
+import "testing"
+
+// Triage probes (the integrator, after the third review): neighbours of TH-01 that the reviewer's generator does not contain.
+// cell = f33a0b5/HEAD; "REGRESSION" = f33a0b5 redacted the generated value and HEAD leaks it.
+func TestZZTriNearestHead(t *testing.T) {
+	runCases(t, "H1: an earlier head-word of the prose defeats the capitals of a later statement", []tcase{
+		{"H1a prose 'grant', then a shouted statement, no ';'", "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1b prose 'create user', then a shouted statement", "We create user accounts nightly. Run CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1c prose 'alter role', then a shouted PASSWORD clause", "Alter role names are shown on the page. ALTER ROLE app WITH PASSWORD '{S}'."},
+		{"H1d control: no prose head", "Run CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1e control: a ';' between the prose and the statement", "Please grant access to the team; run: CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1f control: shouted statement ends in ';'", "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '{S}';"},
+		{"H1g lower case after a prose head (the documented class)", "please grant access to the team, then run: create user bob identified by '{S}' and tell me."},
+		{"H1h two shouted statements after a prose head", "Please grant access, then run: CREATE USER a IDENTIFIED BY '{S}' and CREATE USER b IDENTIFIED BY '{S}' and tell me."},
+	}, "tri/h1", 12)
+}
+
+func TestZZTriSemicolonVariants(t *testing.T) {
+	runCases(t, "S: a hidden ';' with the clause not last", []tcase{
+		{"S1 possessive, options after the clause, ';' later", "create role bob with the manager's rights login password '{S}' connection limit 5;"},
+		{"S2 possessive, a second user after the clause", "create user a for the owner's use identified by '{S}', 'b'@'%' identified by 'x1y2z3w4';"},
+		{"S3 possessive, ';' in the next sentence only", "create user bob with the manager's rights identified by '{S}'. Then restart; done."},
+		{"S4 ';' directly after (TH-01 row 1)", "create user bob with the manager's rights identified by '{S}';"},
+		{"S5 possessive, ';' on its own line", "create user bob with the manager's rights identified by '{S}'\n;"},
+		{"S6 control, no stray quote, options after, ';' later", "create role bob with the team rights login password '{S}' connection limit 5;"},
+	}, "tri/s", 12)
+}

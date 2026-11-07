@@ -1,0 +1,54 @@
+package zzdiff
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// The widening of the closed list of formats from [0-9]{0,5} to [0-9.]{0,7}: values that are a prefix of the list (as it was at f33a0b5) and digits.
+func TestZZSpecWidening(t *testing.T) {
+	oldPrefixes := specPrefixes[:len(specPrefixes)-4] // x509 ed25519 ed448 curve25519 are the new entries
+	sr := rngOf("third/spec2/digits")
+	connectors := []string{"The password is %s.", "the admin password is %s and it rotates", "The token is %s", "The secret was %s", "The credentials are %s"}
+	for _, nd := range []int{4, 5, 6, 7, 8} {
+		kept, total := 0, 0
+		var keptPrefixes []string
+		for _, p := range oldPrefixes {
+			for _, sep := range []string{"", "-"} {
+				v := p + sep + string(fill(sr, nd, digitSet))
+				anyKept := false
+				for _, c := range connectors {
+					text := fmt.Sprintf(c, v)
+					o, _ := oldR(text)
+					h, _ := newR(text)
+					total++
+					if strings.Contains(h, v) && !strings.Contains(o, v) {
+						kept++
+						anyKept = true
+					}
+				}
+				if anyKept {
+					keptPrefixes = append(keptPrefixes, p+sep)
+				}
+			}
+		}
+		t.Logf("prefix + %d random digits: %d of %d texts are kept by HEAD and were redacted by f33a0b5; prefixes (with sep): %d of %d; first: %s", nd, kept, total, len(keptPrefixes), len(oldPrefixes)*2, strings.Join(first(keptPrefixes, 12), " "))
+	}
+	// the same with a letter in the digits (a real password mixes them): kept?
+	v := "ps" + string(fill(sr, 3, digitSet)) + "a" + string(fill(sr, 3, digitSet))
+	o, _ := oldR("The password is " + v + ".")
+	h, _ := newR("The password is " + v + ".")
+	t.Logf("prefix + digits with a letter inside: f33a0b5 redacts=%v HEAD redacts=%v", !strings.Contains(o, v), !strings.Contains(h, v))
+	// does a trailing symbol rescue it? (value "ps1234567!")
+	v = "ps" + string(fill(sr, 7, digitSet)) + "!"
+	h, _ = newR("The password is " + v)
+	t.Logf("prefix + 7 digits + '!' : HEAD redacts=%v", !strings.Contains(h, v))
+}
+
+func first(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}

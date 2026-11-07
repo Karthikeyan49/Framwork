@@ -1,0 +1,23 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+func TestZZTriF33Reading(t *testing.T) {
+	for _, text := range []string{
+		"Create user bob with password '{w}' for the quarter.",
+		"Create user with password '{w}' field",
+		"Create user form with password '{w}' field",
+		"Create user roles with a password '{w}' field",
+	} {
+		s := strings.ReplaceAll(text, "{w}", "confirm")
+		o, _ := oldR(s)
+		p, _ := zzprev.Redact(s)
+		h, _ := newR(s)
+		t.Logf("%-58s destroyed: f33a0b5=%v 05575d4=%v fix=%v", text, o != s, p != s, h != s)
+	}
+}

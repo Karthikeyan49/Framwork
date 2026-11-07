@@ -1,0 +1,113 @@
+package zzdiff
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// Ordinary text with a head ("create user", "alter role", "grant") and a quoted word after "password" or "identified by", at a distance from the head, with and without a
+// semicolon or a digit: f33a0b5 read a statement through option words only and at most 1,000 bytes; HEAD reads it to the first semicolon or to the end of the text.
+
+func TestZZPasswordLiteralAtADistance(t *testing.T) {
+	words := []string{"hint", "confirm", "label", "reset", "strength", "optional", "forgot"}
+	type tpl struct{ name, text string }
+	tpls := []tpl{
+		{"A  distance, no ';'", "Create user profiles so that each user sees a password '%s' field."},
+		{"B  distance, ';' after the sentence", "Create user profiles so that each user sees a password '%s' field; add a link under it."},
+		{"C  distance, ';' in the next sentence", "Create user profiles so that each user sees a password '%s' field. Use blue for headers; green for buttons."},
+		{"D  distance, ';' much later (600 bytes)", "Create user profiles so that each user sees a password '%s' field. " + strings.Repeat("The list shows names and dates. ", 20) + "Done; thanks."},
+		{"E  distance, no ';', 1,500 bytes later", "Create user profiles so that each user sees a password '%s' field. " + strings.Repeat("The list shows names and dates. ", 50)},
+		{"F  password literal 2000 bytes after the head, no ';'", "Create user profiles. " + strings.Repeat("The list shows names and dates. ", 62) + "Show a password '%s' field."},
+		{"G  as F, with a digit in the word", "Create user profiles. " + strings.Repeat("The list shows names and dates. ", 62) + "Show a password '%s2' field."},
+		{"H  after a head of another kind (alter role)", "Alter role pages so that the form has a password '%s' field; keep the rest."},
+		{"I  head 'create group', ';' after", "Create group chats where the owner sets a password '%s' on the invite; members join with it."},
+		{"J  identified by after a grant target, ';' after", "Grant editors access on the blog to users identified by '%s'; others stay readers."},
+		{"K  create user + identified by, ';' after", "Create user accounts for customers identified by '%s'; staff are different."},
+		{"L  with a digit in the word (no ';')", "Create user profiles so that each user sees a password '%s2' field."},
+		{"M  directly after the name (the form f33a0b5 read)", "Create user form with password '%s' field; save it."},
+	}
+	for _, tp := range tpls {
+		oldD, newD, newOnly, oldOnly := 0, 0, 0, 0
+		ex := ""
+		for _, w := range words {
+			s := fmt.Sprintf(tp.text, w)
+			o, _ := oldR(s)
+			h, _ := newR(s)
+			co, ch := o != s, h != s
+			oldD += b2i(co)
+			newD += b2i(ch)
+			if ch && !co {
+				newOnly++
+				if ex == "" {
+					ex = s
+					if len(ex) > 150 {
+						ex = ex[:150] + "..."
+					}
+				}
+			}
+			if co && !ch {
+				oldOnly++
+			}
+		}
+		t.Logf("%-62s of %d: destroyed by f33a0b5 %d, by HEAD %d; HEAD only %d, f33a0b5 only %d   e.g. %q", tp.name, len(words), oldD, newD, newOnly, oldOnly, ex)
+	}
+}
+
+// The same two directions over my 199 requests, each followed by a second sentence that has a semicolon, and preceded by a head sentence.
+func TestZZRequestsWithASemicolonAndAHead(t *testing.T) {
+	variants := map[string]func(string) string{
+		"request + ' Then continue; the rest follows.'":   func(s string) string { return s + " Then continue; the rest follows." },
+		"'Create user accounts for staff. ' + request":    func(s string) string { return "Create user accounts for staff. " + s },
+		"head + request + ';'":                            func(s string) string { return "Create user accounts for staff. " + s + " Done; thanks." },
+		"'Grant managers access on reports to staff. ' + request + ';'": func(s string) string { return "Grant managers access on reports to staff. " + s + " Done; thanks." },
+		"'Alter role pages. ' + request + ';'":            func(s string) string { return "Alter role pages. " + s + " Done; thanks." },
+	}
+	var names []string
+	for k := range variants {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		f := variants[name]
+		oldD, newD, newOnly, oldOnly := 0, 0, 0, 0
+		var ex []string
+		for _, s := range myProse {
+			text := f(s)
+			o, _ := oldR(text)
+			h, _ := newR(text)
+			co, ch := o != text, h != text
+			oldD += b2i(co)
+			newD += b2i(ch)
+			if ch && !co {
+				newOnly++
+				if len(ex) < 6 {
+					ex = append(ex, s)
+				}
+			}
+			oldOnly += b2i(co && !ch)
+		}
+		t.Logf("%-70s %d texts: destroyed by f33a0b5 %d, by HEAD %d; HEAD only %d; f33a0b5 only %d", name, len(myProse), oldD, newD, newOnly, oldOnly)
+		for _, e := range ex {
+			t.Logf("      HEAD-only: %q", e)
+		}
+	}
+}
+
+// A bare word followed by an apostrophe after the loose .netrc forms (a possessive): the match swallows the apostrophe and the rule reads it as a quoted value.
+func TestZZNetrcPossessive(t *testing.T) {
+	for _, s := range []string{
+		"Each machine web01.corp.example.com password rotation's owner is the admin.",
+		"The machine srv.local password policy's age is 90 days.",
+		"Default login admin password policy's text is long.",
+		"machine api.example.com password owner's note",
+		"Show the machine host.example.com password reset's date.",
+		"Show the machine host.example.com password reset date.",
+		"Each machine web01.corp.example.com password rotates every 30 days.",
+	} {
+		o, _ := oldR(s)
+		h, _ := newR(s)
+		t.Logf("f33a0b5 destroys=%v HEAD destroys=%v  %q", o != s, h != s, s)
+	}
+}

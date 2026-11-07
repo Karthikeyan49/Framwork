@@ -1,0 +1,29 @@
+P1  PASSWORD far, apostrophe, ';' later (not next)              0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+P2  the same without the apostrophe (TH-02)                     0 / 16 / 16   new destruction (C only)  0  restored (A and C, not B)  0
+P4  alter role, apostrophe, ';' later                           0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+P5  create group, apostrophe, ';' later                         0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+P6  IDENTIFIED BY, apostrophe, ';' later                       16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16
+P8  IDENTIFIED BY, apostrophe, ';' directly after              16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16
+Q1  PASSWORD far, apostrophe, ';' DIRECTLY after                0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q1b the same, no apostrophe (TH-02 baseline)                    0 / 16 / 16   new destruction (C only)  0  restored (A and C, not B)  0
+Q3  field list with a possessive, password label then ';'       0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q4  alter role, apostrophe, ';' directly after                  0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q5  create group, apostrophe, ';' directly after                0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q6  create login screen, list of fields                         0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q7  grant sentence, possessive, password label, ';'             0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+Q8  chat identified by label, ';' later                        16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16
+Q9  bare word + quote + ';' later                               0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q9b bare word + quote, no ';' (control)                         0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+Q10 shouted heads in a prose, lower first head                 16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16
+Q11 shouted statement, lower grant first                       16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16
+Q12 all caps label                                             16 / 16 / 16   new destruction (C only)  0  restored (A and C, not B)  0
+Q13 identified by after 1,200 bytes, apostrophe, ';'            0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q14 PASSWORD far (1,200 bytes), apostrophe, ';' directly        0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q15 two clauses, labels                                         0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q16 backquote label after password, possessive                  0 /  0 /  0   new destruction (C only)  0  restored (A and C, not B)  0
+Q17 double-quote label after password, possessive               0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q18 'password' then label then ';' inside a list item           0 / 16 / 16   new destruction (C only)  0  restored (A and C, not B)  0
+Q19 shouted label after a lower prose head, PASSWORD far from the name  0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q20 the same without the prose head (first head shouted)        0 / 16 / 16   new destruction (C only)  0  restored (A and C, not B)  0
+Q21 a label list, double quotes, possessive, ';' directly       0 /  0 / 16   new destruction (C only) 16  restored (A and C, not B)  0
+Q22 identified by label twice, ';' between                     16 /  0 / 16   new destruction (C only)  0  restored (A and C, not B) 16

@@ -1,0 +1,3 @@
+package zzhead
+
+func Plain(s string) (string, int) { return redactPlain(s) }

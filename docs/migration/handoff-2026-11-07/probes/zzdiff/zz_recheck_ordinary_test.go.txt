@@ -1,0 +1,268 @@
+package zzdiff
+
+// Recheck: ordinary text (requests, labels and descriptions of an application builder, written by agent R) that the redactors destroy.
+// A = f33a0b5, B = 05575d4, C = abd00d3. "destroyed" = the output differs from the input.
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+var rcWords = []string{"hint", "confirm", "label", "reset", "strength", "optional", "forgot", "visible", "hidden", "toggle", "masked", "email", "address", "employee number", "display name", "required"}
+
+func changed3(text string) (a, b, c bool) {
+	oa, _ := redA(text)
+	ob, _ := redB(text)
+	oc, _ := redC(text)
+	return oa != text, ob != text, oc != text
+}
+
+type otCase struct{ id, text string }
+
+// TestRCOrdinaryPrice: near misses around the changed logic, each with 16 ordinary words. Prints destroyed of 16: A / B / C.
+func TestRCOrdinaryPrice(t *testing.T) {
+	cases := []otCase{
+		{"P1  PASSWORD far, apostrophe, ';' later (not next)", "Create user profiles for the manager's team so that each user sees a password '{w}' field; add a link under it."},
+		{"P2  the same without the apostrophe (TH-02)", "Create user profiles so that each user sees a password '{w}' field; add a link under it."},
+		{"P4  alter role, apostrophe, ';' later", "Alter role pages for the owner's view show a password '{w}' hint; keep the rest."},
+		{"P5  create group, apostrophe, ';' later", "Create group chats where the owner's invite has a password '{w}' on it; members join with it."},
+		{"P6  IDENTIFIED BY, apostrophe, ';' later", "Create user records for the manager's team identified by '{w}' in the label; add more."},
+		{"P8  IDENTIFIED BY, apostrophe, ';' directly after", "Create user records for the manager's team identified by '{w}'; add more."},
+		{"Q1  PASSWORD far, apostrophe, ';' DIRECTLY after", "Create user profiles for the manager's team so that each user sees a password '{w}'; add a link under it."},
+		{"Q1b the same, no apostrophe (TH-02 baseline)", "Create user profiles so that each user sees a password '{w}'; add a link under it."},
+		{"Q3  field list with a possessive, password label then ';'", "Create user form for the manager's team with fields: username 'Name'; password '{w}'; role 'Role'."},
+		{"Q4  alter role, apostrophe, ';' directly after", "Alter role pages for the owner's view show a password '{w}'; keep the rest."},
+		{"Q5  create group, apostrophe, ';' directly after", "Create group chats where the owner's invite has a password '{w}'; members join with it."},
+		{"Q6  create login screen, list of fields", "Create login screen for the manager's team: email 'Email'; password '{w}'; remember me."},
+		{"Q7  grant sentence, possessive, password label, ';'", "Grant the manager's team read access, and show a password '{w}'; save it."},
+		{"Q8  chat identified by label, ';' later", "Users can create group chats, and the manager's chat is identified by '{w}'; the list is sorted."},
+		{"Q9  bare word + quote + ';' later", "Create user records, for the manager's team, identified by email \"{w}\"; add more."},
+		{"Q9b bare word + quote, no ';' (control)", "Create user records, for the manager's team, identified by email \"{w}\" in the list."},
+		{"Q10 shouted heads in a prose, lower first head", "We create user accounts nightly. CREATE USER FORM with PASSWORD '{w}' label."},
+		{"Q11 shouted statement, lower grant first", "Please grant access to the team, then show CREATE USER FORM WITH PASSWORD '{w}' FIELD."},
+		{"Q12 all caps label", "CREATE USER FORM WITH PASSWORD '{w}' FIELD"},
+		{"Q13 identified by after 1,200 bytes, apostrophe, ';'", "Create user profiles for the manager's team. " + strings.Repeat("The page shows the list of orders and their status. ", 24) + "Each row is identified by '{w}'; keep it."},
+		{"Q14 PASSWORD far (1,200 bytes), apostrophe, ';' directly", "Create user profiles for the manager's team. " + strings.Repeat("The page shows the list of orders and their status. ", 24) + "Show a password '{w}'; keep it."},
+		{"Q15 two clauses, labels", "Create user form for the manager's team with a password '{w}'; and a hint identified by '{w}'; done."},
+		{"Q16 backquote label after password, possessive", "Create user form for the manager's team: show the password `{w}`; save."},
+		{"Q17 double-quote label after password, possessive", "Create user form for the manager's team: show the password \"{w}\"; save."},
+		{"Q18 'password' then label then ';' inside a list item", "- Create user: the manager's form has password '{w}';\n- Edit user: the owner's form;"},
+		{"Q19 shouted label after a lower prose head, PASSWORD far from the name", "We create user accounts nightly. CREATE USER SCREEN SHOWN WITH A PASSWORD '{w}' FIELD."},
+		{"Q20 the same without the prose head (first head shouted)", "CREATE USER SCREEN SHOWN WITH A PASSWORD '{w}' FIELD."},
+		{"Q21 a label list, double quotes, possessive, ';' directly", "Alter group pages for the owner's team list: name \"Name\"; password \"{w}\"; notes \"Notes\"."},
+		{"Q22 identified by label twice, ';' between", "Create user records for the manager's team: each is identified by '{w}'; the group by '{w}'."},
+	}
+	t.Logf("destroyed of %d ordinary words: A=f33a0b5 / B=05575d4 / C=abd00d3", len(rcWords))
+	for _, c := range cases {
+		var na, nb, nc, newD, restored int
+		for _, w := range rcWords {
+			text := strings.ReplaceAll(c.text, "{w}", w)
+			a, b, cc := changed3(text)
+			na += b2i(a)
+			nb += b2i(b)
+			nc += b2i(cc)
+			if cc && !b && !a {
+				newD++
+			}
+			if cc && !b && a {
+				restored++
+			}
+		}
+		t.Logf("%-62s %2d / %2d / %2d   new destruction (C only) %2d  restored (A and C, not B) %2d", c.id, na, nb, nc, newD, restored)
+	}
+}
+
+// ordinary-text mixture generator: head sentences, form sentences with a quoted label, separators and tails, in random order.
+var otHeads = []string{
+	"Admins can create user accounts for their team.", "Managers can grant approval rights to deputies.", "Only owners can alter role permissions.", "Create group chats per department.",
+	"Create login screen for the manager's team.", "Allow the owner's staff to create role templates.", "Grant the manager's team read access to invoices.", "Create user profiles for the manager's team.",
+	"Alter group settings for the owner's projects.", "The customer's admin can create user records.", "Grant access on the dashboard to the finance team.", "Create user accounts so that each employee's manager can approve them.",
+	"CREATE USER FORM", "GRANT ACCESS ON REPORTS TO MANAGERS", "We create user accounts nightly.", "Alter role names are shown on the page.", "Please grant access to the team.",
+	"", "", "",
+}
+var otMids = []string{
+	"Show a password '{w}' field", "The form has a password '{w}' hint", "Add a password \"{w}\" toggle", "Each user is identified by '{w}' in the list", "Each record is identified by {b} \"{w}\"",
+	"Each employee is identified by {b}", "Label the field PASSWORD '{w}' in capitals", "Users are identified by `{w}`", "Use the password `{w}` placeholder", "Show a password '{w}'",
+	"Each user is identified by '{w}'", "Add the label IDENTIFIED BY '{w}' to the form", "Show the PASSWORD '{w}' label", "the label says password '{w}'", "the manager's page has a password '{w}'",
+}
+var otGlue = []string{". ", "; ", ", ", ".\n", " and ", "\n", ": ", " - "}
+var otTails = []string{"", ".", " Add a link under it.", "; keep the rest.", "; thanks.", " in the settings page;", " and save it.", ".\n", " (optional);"}
+
+func TestRCOrdinaryMixture(t *testing.T) {
+	n := envInt("RC_ON", 100000)
+	r := rngOf("recheck/ordinary")
+	type agg struct{ n, a, b, c, newD, restored, lessC int }
+	byKey := map[string]*agg{}
+	ex := map[string]string{}
+	var tot agg
+	bares := []string{"email", "name", "number", "tiger", "address"}
+	for i := 0; i < n; i++ {
+		h1, h2 := otHeads[r.Intn(len(otHeads))], otHeads[r.Intn(len(otHeads))]
+		mid, tail := otMids[r.Intn(len(otMids))], otTails[r.Intn(len(otTails))]
+		g1, g2 := otGlue[r.Intn(len(otGlue))], otGlue[r.Intn(len(otGlue))]
+		w, b := rcWords[r.Intn(len(rcWords))], bares[r.Intn(len(bares))]
+		mid = strings.NewReplacer("{w}", w, "{b}", b).Replace(mid)
+		var text string
+		switch r.Intn(3) {
+		case 0:
+			text = h1 + g1 + mid + tail
+		case 1:
+			text = mid + g1 + h1 + tail
+		default:
+			text = h1 + " " + h2 + g1 + mid + g2 + "Then continue." + tail
+		}
+		a, bb, c := changed3(text)
+		key := "mid=" + strings.NewReplacer("{w}", "W", "{b}", "B").Replace(otMidKey(mid, w, b)) + " | headApos=" + strconvB(strings.Contains(h1+h2, "'")) + " | glue=" + strings.TrimSpace(strings.ReplaceAll(g1, "\n", "NL")) + "|tail=" + strings.ReplaceAll(tail, "\n", "NL")
+		g := byKey[key]
+		if g == nil {
+			g = &agg{}
+			byKey[key] = g
+		}
+		for _, x := range []*agg{g, &tot} {
+			x.n++
+			x.a += b2i(a)
+			x.b += b2i(bb)
+			x.c += b2i(c)
+			if c && !bb && !a {
+				x.newD++
+			}
+			if c && !bb && a {
+				x.restored++
+			}
+			if !c && bb {
+				x.lessC++
+			}
+		}
+		if c && !bb && !a {
+			if _, ok := ex[key]; !ok {
+				ex[key] = text
+			}
+		}
+	}
+	t.Logf("ordinary mixture: texts=%d  destroyed A=%d B=%d C=%d  | new destruction (C only)=%d  restored (A and C, not B)=%d  B destroyed but C not=%d", tot.n, tot.a, tot.b, tot.c, tot.newD, tot.restored, tot.lessC)
+	type kv2 struct {
+		k string
+		g *agg
+	}
+	var list []kv2
+	for k, g := range byKey {
+		if g.newD > 0 {
+			list = append(list, kv2{k, g})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].g.newD > list[j].g.newD })
+	for i, e := range list {
+		if i >= 25 {
+			break
+		}
+		t.Logf("%5d of %5d new   (A %d B %d C %d)  %s\n       e.g. %q", e.g.newD, e.g.n, e.g.a, e.g.b, e.g.c, e.k, ex[e.k])
+	}
+	_ = os.Getenv
+	_ = rand.Intn
+}
+
+func strconvB(b bool) string {
+	if b {
+		return "y"
+	}
+	return "n"
+}
+
+// otMidKey recovers the template id of a filled mid sentence.
+func otMidKey(mid, w, b string) string {
+	for _, m := range otMids {
+		if strings.NewReplacer("{w}", w, "{b}", b).Replace(m) == mid {
+			return m
+		}
+	}
+	return mid
+}
+
+// TestRCProperty: fixed point, determinism, valid UTF-8 and no panic of A, B and C over generated texts (the SQL generator, the ordinary mixture and random fragment mixtures that include
+// the new shapes, cut at random byte positions too).
+func TestRCProperty(t *testing.T) {
+	n := envInt("RC_PN", 100000)
+	label := os.Getenv("RC_LABEL")
+	if label == "" {
+		label = "recheck/prop"
+	}
+	r, sr := rngOf(label+"/dims"), rngOf(label+"/secrets")
+	vers := os.Getenv("RC_VERS")
+	if vers == "" {
+		vers = "ABC"
+	}
+	frags := []string{
+		"create user ", "create role bob login ", " identified by '", "the manager's ", " -- the team's account\n", "\\\"app\\\" ", "'abcdefgh';", "'abcdefgh'\n;", "Please grant access, then run: ",
+		"CREATE USER bob IDENTIFIED BY 'abcdefgh' and ", " password '", "password 'abcdefgh'", " valid until 'infinity';", "'x\\'", "\\'; ", "$$", "`", "\"", ";", " ;", "\n", "\r\n", "  \t ", "; ",
+		"alter role \"app\" with ", "GRANT ALL ON db.* TO 'a'@'%' ", "IDENTIFIED BY ", "PASSWORD ", "identified with mysql_native_password by ", "tiger", "tiger\"", "e'abcdefgh'", "$$abcdefgh$$",
+		"café ", "日本語 ", "\U0001F600 ", " ", "с", "ｃreate user ", "grant ", "create or replace user ", "alter login ", "create group ", "it's ", "don't ",
+	}
+	var bad, nonFixed, nonDet, badUTF8, panics, total int
+	var ex []string
+	check := func(name string, f func(string) (string, int), s string) {
+		defer func() {
+			if e := recover(); e != nil {
+				panics++
+				if len(ex) < 10 {
+					ex = append(ex, fmt.Sprintf("PANIC %s %v on %q", name, e, s))
+				}
+			}
+		}()
+		out, _ := f(s)
+		if again, m := f(out); again != out || m != 0 {
+			nonFixed++
+			if len(ex) < 10 {
+				ex = append(ex, fmt.Sprintf("NOT A FIXED POINT %s: %q -> %q -> %q", name, s, out, again))
+			}
+		}
+		if o2, _ := f(s); o2 != out {
+			nonDet++
+		}
+		if utf8.ValidString(s) && !utf8.ValidString(out) {
+			badUTF8++
+		}
+	}
+	for i := 0; i < n; i++ {
+		var s string
+		switch i % 3 {
+		case 0:
+			s = rcMake(r, sr).text
+		case 1:
+			var b strings.Builder
+			for k := 1 + r.Intn(14); k > 0; k-- {
+				b.WriteString(frags[r.Intn(len(frags))])
+				if r.Intn(4) == 0 {
+					b.WriteString(secretOf(sr, shapeNames[r.Intn(len(shapeNames))], 8+r.Intn(12)))
+				}
+				if r.Intn(7) == 0 {
+					b.WriteString(blanks(r.Intn(40)))
+				}
+			}
+			s = b.String()
+		default:
+			s = rcMake(r, sr).text
+			if len(s) > 4 {
+				s = s[:1+r.Intn(len(s)-1)] // cut at a random byte, possibly inside a rune
+			}
+		}
+		total++
+		for _, f := range []struct {
+			n string
+			f func(string) (string, int)
+		}{{"A", redA}, {"B", redB}, {"C", redC}} {
+			if !strings.Contains(vers, f.n) {
+				continue
+			}
+			check(f.n, f.f, s)
+		}
+	}
+	t.Logf("property: texts=%d (x3 redactors)  not a fixed point=%d  non-deterministic=%d  invalid UTF-8 from valid input=%d  panics=%d  (bad=%d)", total, nonFixed, nonDet, badUTF8, panics, bad)
+	for _, e := range ex {
+		t.Logf("  %s", e)
+	}
+}

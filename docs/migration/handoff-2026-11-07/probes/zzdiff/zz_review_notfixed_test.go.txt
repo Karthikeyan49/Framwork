@@ -1,0 +1,62 @@
+package zzdiff
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// ADR104 item 16 a lists forms that the redactor does not redact ("Not fixed"). Check each against HEAD and f33a0b5 with a generated secret of two shapes (letters and digits; letters only):
+// a form that the document lists and the tree does redact is an understatement; a form that is not on the list and leaks is a gap that the list does not name.
+func TestZZNotFixedForms(t *testing.T) {
+	forms := []tcase{
+		{"SET PASSWORD FOR 'u'@'h' = PASSWORD('S')", "SET PASSWORD FOR 'u'@'h' = PASSWORD('{S}');"},
+		{"SET PASSWORD FOR 'u'@'h' = 'S'", "SET PASSWORD FOR 'u'@'h' = '{S}';"},
+		{"ALTER USER u IDENTIFIED BY 'new' REPLACE 'S'", "ALTER USER u IDENTIFIED BY 'newPass1x' REPLACE '{S}';"},
+		{"IDENTIFIED BY VALUES 'S'", "CREATE USER u IDENTIFIED BY VALUES '{S}';"},
+		{"MariaDB IDENTIFIED VIA plugin USING PASSWORD('S')", "CREATE USER u IDENTIFIED VIA mysql_native_password USING PASSWORD('{S}');"},
+		{"T-SQL WITH PASSWORD = N'S'", "CREATE LOGIN u WITH PASSWORD = N'{S}';"},
+		{"T-SQL WITH PASSWORD = 'S'", "CREATE LOGIN u WITH PASSWORD = '{S}';"},
+		{"sp_addlogin", "EXEC sp_addlogin 'u', '{S}';"},
+		{"sp_password", "EXEC sp_password NULL, '{S}', 'u';"},
+		{"net user NAME PASSWORD", "net user bob {S} /add"},
+		{"curl -u USER:PASSWORD on the next line after a backslash", "curl -s https://h/x \\\n  -u bob:{S}"},
+		{"--proxy-user", "curl --proxy-user bob:{S} https://h/x"},
+		{"unzip -P", "unzip -P {S} a.zip"},
+		{"7z -p", "7z x a.7z -p{S}"},
+		{"sqlcmd -P", "sqlcmd -S host -U sa -P {S}"},
+		{"htpasswd -b", "htpasswd -b .htpasswd bob {S}"},
+		{"net use", "net use Z: \\\\host\\share {S} /user:bob"},
+		{"openssl -passin pass:", "openssl rsa -in k.pem -passin pass:{S}"},
+		{"SSHPASS= with sshpass -e", "SSHPASS={S} sshpass -e ssh bob@host"},
+		{"psql PGPASSWORD", "PGPASSWORD={S} psql -h db -U app"},
+		{"mysql --password=S", "mysql --user=root --password={S} orders"},
+		{"mysql --password S (long form, space)", "mysql --user=root --password {S} orders"},
+		{"redis-cli AUTH command", "redis-cli AUTH {S}"},
+		{"AUTH in a redis session", "AUTH app {S}"},
+		{"LDAP bind  -w with quotes", "ldapsearch -x -w '{S}' -b dc=example"},
+		{"ssh-keygen -N", "ssh-keygen -t ed25519 -N '{S}' -f key"},
+		{"openssl passphrase pass:", "openssl enc -aes-256-cbc -pass pass:{S} -in a -out b"},
+		{"git clone with token in URL", "git clone https://bob:{S}@github.com/o/r.git"},
+		{"docker run -e", "docker run -e MYSQL_ROOT_PASSWORD={S} mysql"},
+		{"kubectl create secret --from-literal", "kubectl create secret generic db --from-literal=password={S}"},
+		{"htpasswd -nb", "htpasswd -nb bob {S}"},
+		{"mongodb URI", "mongodb://app:{S}@db.example.com/orders"},
+	}
+	runCases(t, "forms of 'Not fixed'", forms, "third/notfixed", 12)
+}
+
+// A size or a version with a decimal in a sentence about a format: the closed list has digits and a dot only after a prefix of the list.
+func TestZZDecimalSizes(t *testing.T) {
+	for _, s := range []string{
+		"The token is 1.5-hour.", "The token is 0.5-second.", "The key is 2.5-bit.", "The password is 8.0-or-more characters.", "The token is 2.5-day and rotates.",
+		"The token is TLS1.3-protected.", "The token is TLS1.2.", "The key is RSA-2048.5.", "The key is SHA-3.5.", "The token is v1.2.3.", "The token is 1.2.3-beta.", "The password is 12.5-char minimum.",
+		"The token is 64-character hex.", "The token is 15-minute.", "The token is 90.5-minute.",
+	} {
+		o, _ := oldR(s)
+		h, _ := newR(s)
+		t.Logf("f33a0b5 destroys=%-5v HEAD destroys=%-5v  %q", o != s, h != s, s)
+	}
+	_ = fmt.Sprint
+	_ = strings.Join
+}

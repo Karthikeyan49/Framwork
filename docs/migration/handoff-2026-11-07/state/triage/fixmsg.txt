@@ -1,0 +1,39 @@
+fix(ai): a quote that is not SQL's no longer hides the ";" that makes a quoted password SQL, and a head word of the prose no longer takes the capitals of a later statement (TH-01, TH-09)
+
+TH-01 (MEDIUM, third independent review): the statement scan counts quotes from the middle of a text. An
+apostrophe ("the manager's rights", a comment), a stray quote, the escaped quotes of a JSON, Python or shell
+string that holds the statement, or a PostgreSQL literal that ends in a backslash opens a "quote" that SQL
+does not, hides the ";" after the literal, and a quoted word of letters in lower case SQL was then a label.
+f33a0b5 redacted these; the residual list did not name them. Reproduced here with the review's own rows:
+rows 1 to 11 leak for every shape of letters.
+
+redactStatement now counts a ";" after the clause where the scan did not see one, and only as far as f33a0b5
+read: any ";" after an IDENTIFIED BY clause (f33a0b5 read it after any words), and for a PASSWORD literal a ";"
+that is the next thing after it (f33a0b5 read it only after the name and the option words). The first form of
+this change counted any ";" for both clauses and destroyed ordinary sentences that neither f33a0b5 nor
+05575d4 destroyed ("Create user profiles for the manager's team so that each user sees a password '<w>'
+field; add a link under it.": 7 of 7 words), so it was narrowed before it was committed.
+
+TH-09 (the same pattern, found while reproducing TH-01, not by the review): the capitals of a statement were
+taken from the first head of the span only, so any head word of the prose before it ("please grant access,
+then run: CREATE USER app IDENTIFIED BY '...'") took them away; f33a0b5 redacted it. The nearest head
+before the clause now counts as well as the first.
+
+Measured on the review's SQL generator (296,384 texts, each a statement around a generated password):
+regressions against f33a0b5 that the documents do not name 7,290 -> 90 (a PostgreSQL PASSWORD literal that
+ends in a backslash with text before the ";"); regressions in all 31,030 -> 23,830 (the classes that ADR104
+item 16 a and b name, and those 90); texts that f33a0b5 left in and this tree redacts 76,618 -> 85,803.
+Ordinary text: the review's 29,568 near misses, 199 requests, 43 sentences and the window corpora are
+unchanged; two lines of ADR104 (which describe the redactor) are redacted again as at f33a0b5.
+
+Tests: TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon (17 statements, 8 texts that
+stay), TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse (5 statements, 2 texts that stay),
+TestSemicolonFollows (8 cases), and new fragments for the idempotence property (200,000 runs pass).
+Negative controls, each run and restored (git checkout, git diff --quiet): eleven mutants of the new code
+(the evidence of either clause removed, widened to any ";" or to a ";" inside the literal or before the
+clause, line ends not skipped, a ";" anywhere after the blanks, the nearest head only, the first head only,
+the head after the clause, the capitals of the keyword not required) are each killed by these tests; two
+of the first mutants did not compile and were rewritten before they counted.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WeE8nbfq7KzFRguv23DL7L

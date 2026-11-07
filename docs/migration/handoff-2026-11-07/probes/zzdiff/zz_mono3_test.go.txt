@@ -1,0 +1,40 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+func TestZZMono3(t *testing.T) {
+	r := rngOf("mono3")
+	s1, s2, s3 := secretOf(r, "letters", 12), secretOf(r, "letters", 12), secretOf(r, "symbol", 10)
+	s4, s5 := secretOf(r, "alnum", 12), secretOf(r, "digits", 8)
+	bs := "\x5c"
+	text := "We create user accounts nightly. Run - run: Grant All On Db.* To app_01 'x identified with mysql_native_password by 'x" + bs + "'" + s1 + "', 'b'@'%' identified by '" + s2 + "'\n" +
+		`ALTER role ` + bs + `"app` + bs + `" For The Owner's Use Identified By '` + s3 + bs + `' login password '` + s4 + `' valid until 'infinity';; alter role ` + "`app`" + ` REQUIRE SSL WITH LOGIN PASSWORD '` + s5 + `' password expire; and tell me.`
+	show := func(s string) string {
+		return strings.NewReplacer(s1, "<S1>", s2, "<S2>", s3, "<S3>", s4, "<S4>", s5, "<S5>").Replace(s)
+	}
+	leaks := func(o string) string {
+		var b []string
+		for i, s := range []string{s1, s2, s3, s4, s5} {
+			if strings.Contains(o, s) {
+				b = append(b, "S"+string(rune('1'+i)))
+			}
+		}
+		return strings.Join(b, ",")
+	}
+	pb, _ := zzprev.Plain(text)
+	pc, _ := zzhead.Plain(text)
+	fb, _ := zzprev.Redact(text)
+	fc, _ := zzhead.Redact(text)
+	t.Logf("ONE PASS   B leaks [%s]  C leaks [%s]", leaks(pb), leaks(pc))
+	t.Logf("SETTLED    B leaks [%s]  C leaks [%s]", leaks(fb), leaks(fc))
+	t.Logf("B pass1: %q", show(pb))
+	t.Logf("C pass1: %q", show(pc))
+	t.Logf("B final: %q", show(fb))
+	t.Logf("C final: %q", show(fc))
+}

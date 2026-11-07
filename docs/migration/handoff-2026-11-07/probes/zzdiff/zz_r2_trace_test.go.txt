@@ -1,0 +1,79 @@
+package zzdiff
+
+// R2 trace: one text through A, B, F, C, pass by pass. R2_TEXT holds the text with <S> and <T> placeholders (generated at run time), R2_SHAPE the shape of <S>.
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzf33"
+	"github.com/Karthikeyan49/Framwork/internal/zzfirst"
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+func TestR2Trace(t *testing.T) {
+	text := os.Getenv("R2_TEXT")
+	if q := os.Getenv("R2_TEXTQ"); q != "" { // the text as a Go quoted string without the outer quotes, as the logs print it
+		u, err := strconv.Unquote(`"` + q + `"`)
+		if err != nil {
+			t.Fatalf("unquote: %v", err)
+		}
+		text = u
+	}
+	if text == "" {
+		t.Skip("R2_TEXT not set")
+	}
+	if os.Getenv("R2_TEXTQ") == "" {
+		text = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\r`, "\r").Replace(text)
+	}
+	sr := rngOf("r2/trace/" + envStrDef("R2_LABEL", "x"))
+	s := secretOf(sr, envStrDef("R2_SHAPE", "letters"), 12)
+	u := secretOf(sr, "letters", 12)
+	text = strings.NewReplacer("<S>", s, "<T>", u).Replace(text)
+	// numbered values <S1>..<S6> of the shapes in R2_SHAPES (comma separated, in order)
+	shapes := strings.Split(envStrDef("R2_SHAPES", "letters,letters,letters,letters,letters,letters"), ",")
+	var pairs []string
+	for i := 0; i < 6; i++ {
+		sh := shapes[min(i, len(shapes)-1)]
+		v := secretOf(sr, sh, 12)
+		pairs = append(pairs, fmt.Sprintf("<S%d>", i+1), v)
+	}
+	text = strings.NewReplacer(pairs...).Replace(text)
+	m := func(x string) string {
+		x = strings.NewReplacer(s, "<S>", u, "<T>").Replace(x)
+		var back []string
+		for i := 0; i < len(pairs); i += 2 {
+			back = append(back, pairs[i+1], pairs[i])
+		}
+		return strings.NewReplacer(back...).Replace(x)
+	}
+	t.Logf("input: %q", m(text))
+	type red struct {
+		name  string
+		plain func(string) (string, int)
+		full  func(string) (string, int)
+	}
+	for _, r := range []red{{"A f33a0b5", zzf33.Plain, zzf33.Redact}, {"B 05575d4", zzprev.Plain, zzprev.Redact}, {"F abd00d3", zzfirst.Plain, zzfirst.Redact}, {"C 45edf24", zzhead.Plain, zzhead.Redact}} {
+		cur := text
+		for pass := 1; pass <= 5; pass++ {
+			next, n := r.plain(cur)
+			t.Logf("%s pass %d (n=%d): %q", r.name, pass, n, m(next))
+			if next == cur || n == 0 {
+				break
+			}
+			cur = next
+		}
+		out, n := r.full(text)
+		var leaked []string
+		for i := 0; i < len(pairs); i += 2 {
+			if strings.Contains(out, pairs[i+1]) {
+				leaked = append(leaked, pairs[i])
+			}
+		}
+		t.Logf("%s FULL (n=%d): S leaks=%v T leaks=%v numbered leaks=%v  %q", r.name, n, strings.Contains(out, s), strings.Contains(out, u), leaked, m(out))
+	}
+}

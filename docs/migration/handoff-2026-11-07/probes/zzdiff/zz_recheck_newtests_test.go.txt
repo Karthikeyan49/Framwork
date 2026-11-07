@@ -1,0 +1,53 @@
+package zzdiff
+
+// Recheck: do the rows of the new tests need the fix? Each row of the two new tests is run through A, B and C; a row that B already redacts cannot fail without the fix.
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRCNewTestRows(t *testing.T) {
+	sr := rngOf("recheck/newtests")
+	word, other := secretOf(sr, "lower", 9), secretOf(sr, "lower", 9)
+	bs := "\\"
+	type row struct{ name, text string }
+	rows := []row{
+		{"a possessive between the head and the clause", "create user bob with the manager's rights identified by '" + word + "';"},
+		{"an apostrophe in a comment line", "create user bob -- the team's account\n  identified by '" + word + "';"},
+		{"a possessive in the prose before the statement", "Create user accounts for the manager's team. Then run: create user bob identified by '" + word + "';"},
+		{"a second statement after a possessive", "create user a identified by '" + other + "'; create user b for the owner's use identified by '" + word + "';"},
+		{"a clean second statement after a possessive", "create user a for the owner's use identified by '" + other + "'; create user b identified by '" + word + "';"},
+		{"the same, a line between the statements", "create user a for the owner's use identified by '" + other + "';\ncreate user b identified by '" + word + "';"},
+		{"a JSON string, an identifier with escaped quotes", `{"sql": "create user ` + bs + `"app` + bs + `" identified by '` + word + `';"}`},
+		{"a Python string, PASSWORD", `cur.execute("alter role ` + bs + `"app` + bs + `" password '` + word + `';")`},
+		{"a shell string, PASSWORD", `psql -c "alter role ` + bs + `"app` + bs + `" with password '` + word + `';"`},
+		{"a PostgreSQL literal that ends in a backslash", "create role app login password '" + word + bs + "'; select 1;"},
+		{"a stray double quote", `create user bob "identified by '` + word + `';`},
+		{"a stray back quote", "create user bob `x identified by '" + word + "';"},
+		{"two dollar signs", "create user bob with cost $$ identified by '" + word + "';"},
+		{"more users after the clause, one ';' at the end", "create user a for the owner's use identified by '" + word + "', 'b'@'%' identified by '" + other + "';"},
+		{"IDENTIFIED BY, the ';' in the next sentence", "create user bob with the manager's rights identified by '" + word + "'. Then restart; done."},
+		{"IDENTIFIED BY, the ';' on the next line", "create user bob with the manager's rights identified by '" + word + "'\n;"},
+		{"PASSWORD, the ';' on the next line", "create role bob with the owner's rights login password '" + word + "'\n;"},
+		// the second test
+		{"TH-09 grant", "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '" + word + "' and tell me."},
+		{"TH-09 create user", "We create user accounts nightly. Run CREATE USER bob IDENTIFIED BY '" + word + "' and tell me."},
+		{"TH-09 alter role, a PASSWORD clause", "Alter role names are shown on the page. ALTER ROLE app WITH PASSWORD '" + word + "'."},
+		{"TH-09 two statements", "Please grant access, then run: CREATE USER a IDENTIFIED BY '" + word + "' and CREATE USER b IDENTIFIED BY '" + other + "' and tell me."},
+		{"TH-09 the first head still counts too", "CREATE USER a, create user b IDENTIFIED BY '" + word + "' and more"},
+	}
+	for _, r := range rows {
+		oa, _ := redA(r.text)
+		ob, _ := redB(r.text)
+		oc, _ := redC(r.text)
+		la := strings.Contains(oa, word) || strings.Contains(oa, other)
+		lb := strings.Contains(ob, word) || strings.Contains(ob, other)
+		lc2 := strings.Contains(oc, word) || strings.Contains(oc, other)
+		note := ""
+		if !lb {
+			note = "   <-- 05575d4 already redacts this row: it cannot fail without the fix"
+		}
+		t.Logf("%-52s A=%s B=%s C=%s%s", r.name, lc(la), lc(lb), lc(lc2), note)
+	}
+}

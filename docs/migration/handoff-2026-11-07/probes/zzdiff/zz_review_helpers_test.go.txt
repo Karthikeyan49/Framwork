@@ -1,0 +1,205 @@
+package zzdiff
+
+import (
+	"fmt"
+	"hash/fnv"
+	"math/rand"
+	"os"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzf33"
+	"github.com/Karthikeyan49/Framwork/internal/zzfirst"
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+// oldR is the redactor of f33a0b5, newR is the one of 05575d4 (HEAD). Both are the tree's files with the package renamed.
+func oldR(s string) (string, int) { return zzf33.Redact(s) }
+func newR(s string) (string, int) {
+	if os.Getenv("ZZ_NEW") == "prev" { // recheck: run the "new" side against 05575d4
+		return zzprev.Redact(s)
+	}
+	if os.Getenv("ZZ_NEW") == "first" { // r2: run the "new" side against abd00d3
+		return zzfirst.Redact(s)
+	}
+	return zzhead.Redact(s)
+}
+
+// rngOf is a seeded generator made from a label: every secret-shaped input of the probes comes from it at run time.
+func rngOf(label string) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(label))
+	return rand.New(rand.NewSource(int64(h.Sum64() >> 1)))
+}
+
+const (
+	lowerSet  = "abcdefghijklmnopqrstuvwxyz"
+	upperSet  = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	digitSet  = "0123456789"
+	symbolSet = "!@#$%^&*+/="       // the symbols that the code of HEAD counts (hasDigitOrSymbol)
+	otherSet  = "~?()[]{}<>,.:|-_" // punctuation that HEAD does not count
+	hexSet    = "0123456789abcdef"
+)
+
+func pick(r *rand.Rand, set string) byte { return set[r.Intn(len(set))] }
+
+func fill(r *rand.Rand, n int, set string) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = pick(r, set)
+	}
+	return b
+}
+
+// shapes of a generated secret (n >= 6).
+var shapeNames = []string{"alnum", "letters", "lower", "digits", "symbol", "punct", "wordword", "upper"}
+
+func secretOf(r *rand.Rand, shape string, n int) string {
+	switch shape {
+	case "alnum": // letters and digits, at least one of each
+		b := fill(r, n, lowerSet+upperSet+digitSet)
+		b[0] = pick(r, lowerSet+upperSet)
+		b[1+r.Intn(n-1)] = pick(r, digitSet)
+		return string(b)
+	case "letters":
+		return string(fill(r, n, lowerSet+upperSet))
+	case "lower":
+		return string(fill(r, n, lowerSet))
+	case "upper":
+		return string(fill(r, n, upperSet))
+	case "digits":
+		return string(fill(r, n, digitSet))
+	case "symbol": // letters and digits with one symbol that HEAD counts, inside
+		b := fill(r, n, lowerSet+upperSet+digitSet)
+		b[1+r.Intn(n-2)] = pick(r, symbolSet)
+		return string(b)
+	case "punct": // letters with one punctuation mark that HEAD does not count, inside
+		b := fill(r, n, lowerSet+upperSet)
+		b[1+r.Intn(n-2)] = pick(r, otherSet)
+		return string(b)
+	case "wordword": // two lower-case words and a hyphen (a passphrase)
+		k := n / 2
+		return string(fill(r, k, lowerSet)) + "-" + string(fill(r, n-k-1, lowerSet))
+	}
+	panic("shape " + shape)
+}
+
+// hasDigitOrSymbol is HEAD's own test, written again here: a digit or one of the eleven symbols.
+func hasDigitOrSymbol(v string) bool { return strings.ContainsAny(v, "0123456789@!#$%^&*+/=") }
+
+func leaks(out, secret string) bool { return strings.Contains(out, secret) }
+
+// partial reports that a window of six bytes of a secret of eight or more is in the output (a cut secret).
+func partial(out, secret string) bool {
+	if len(secret) < 8 {
+		return false
+	}
+	for i := 0; i+6 <= len(secret); i++ {
+		if strings.Contains(out, secret[i:i+6]) {
+			return true
+		}
+	}
+	return false
+}
+
+func mask(text, secret string) string { return strings.ReplaceAll(text, secret, "<S>") }
+
+// tally of one family: the 2x2 of (f33a0b5 leaks?) x (HEAD leaks?) and the groups of the two off-diagonal cells.
+type tally struct {
+	name                               string
+	total, bothOK, bothLeak, reg, gain int
+	partOld, partNew                   int // the secret is cut and a window of it stays
+	regGroups, gainGroups, leakGroups  map[string]int
+	regEx, gainEx, leakEx              map[string]string
+}
+
+func newTally(name string) *tally {
+	return &tally{name: name, regGroups: map[string]int{}, gainGroups: map[string]int{}, leakGroups: map[string]int{},
+		regEx: map[string]string{}, gainEx: map[string]string{}, leakEx: map[string]string{}}
+}
+
+// add runs one text through both redactors. key names the class of the text; secret is the generated value (all of it must be gone).
+func (t *tally) add(key, text string, secrets ...string) {
+	o, _ := oldR(text)
+	h, _ := newR(text)
+	ol, hl := false, false
+	for _, s := range secrets {
+		ol = ol || leaks(o, s)
+		hl = hl || leaks(h, s)
+		t.partOld += b2i(!leaks(o, s) && partial(o, s))
+		t.partNew += b2i(!leaks(h, s) && partial(h, s))
+	}
+	t.total++
+	ex := text
+	for _, s := range secrets {
+		ex = mask(ex, s)
+	}
+	switch {
+	case !ol && !hl:
+		t.bothOK++
+	case ol && hl:
+		t.bothLeak++
+		t.leakGroups[key]++
+		if _, ok := t.leakEx[key]; !ok {
+			t.leakEx[key] = ex
+		}
+	case !ol && hl:
+		t.reg++
+		t.regGroups[key]++
+		if _, ok := t.regEx[key]; !ok {
+			t.regEx[key] = ex
+		}
+	default:
+		t.gain++
+		t.gainGroups[key]++
+		if _, ok := t.gainEx[key]; !ok {
+			t.gainEx[key] = ex
+		}
+	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func (t *tally) report(logf func(string, ...any), maxLines int) {
+	logf("[%s] texts=%d bothRedact=%d bothLeak=%d REGRESSION(f33a0b5 redacts, HEAD leaks)=%d GAIN(f33a0b5 leaks, HEAD redacts)=%d  cut-secret windows left: f33a0b5=%d HEAD=%d",
+		t.name, t.total, t.bothOK, t.bothLeak, t.reg, t.gain, t.partOld, t.partNew)
+	dump := func(title string, groups map[string]int, ex map[string]string) {
+		keys := sortedKeys(groups)
+		if len(keys) == 0 {
+			return
+		}
+		logf("  %s: %d groups", title, len(keys))
+		for i, k := range keys {
+			if i >= maxLines {
+				logf("    ... %d more groups", len(keys)-maxLines)
+				break
+			}
+			logf("    %5d  %s   e.g. %q", groups[k], k, ex[k])
+		}
+	}
+	dump("REGRESSION groups", t.regGroups, t.regEx)
+	dump("GAIN groups", t.gainGroups, t.gainEx)
+	if maxLines > 0 {
+		dump("BOTH-LEAK groups", t.leakGroups, t.leakEx)
+	}
+}
+
+func validUTF8(s string) bool { return utf8.ValidString(s) }
+
+func fmtS(format string, a ...any) string { return fmt.Sprintf(format, a...) }

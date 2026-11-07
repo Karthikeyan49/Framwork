@@ -1,0 +1,135 @@
+package zzdiff
+
+// R2 exhaustive enumeration: every text of up to N tokens drawn from a small alphabet of the pieces that matter to the statement scan (heads, clause keywords, a quoted generated word, quotes of
+// every kind, a backslash, a semicolon, blanks, filler), with exactly one occurrence of the generated word V. For each text: is V gone from the output of A (f33a0b5), B (05575d4), C (45edf24 or abd00d3
+// with R2_C=first)? Counts the monotone violations (B redacts, C leaks), the contract violations (A redacts, a ";" ends A's window after V, C leaks), panics, texts that are not a fixed point, and
+// prints the smallest texts of each kind. V is generated at run time from a label.
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+var r2ExAlphabets = map[string][]string{
+	// "core": the pieces of the known classes
+	"core": {"create user ", "grant all on db to ", "identified by ", "password ", "'V'", "'", "\\", ";", "\"", "x ", "$$", "` ", "create or replace user "},
+	// "caps": the same with capitals for the head and the keywords
+	"caps": {"CREATE USER ", "create user ", "IDENTIFIED BY ", "identified by ", "PASSWORD ", "password ", "'V'", "'", ";", "x ", "\\"},
+	// "small": few pieces, longer texts
+	"small": {"create user ", "identified by ", "password ", "'V'", "'", ";", "\\", "x "},
+}
+
+func TestR2Exhaustive(t *testing.T) {
+	name := envStrDef("R2_EX_ALPHA", "core")
+	alpha, ok := r2ExAlphabets[name]
+	if !ok {
+		t.Fatalf("no alphabet %q", name)
+	}
+	maxLen := envInt("R2_EX_LEN", 5)
+	v := string(fill(rngOf("r2/exhaustive/"+name), 9, lowerSet))
+	vi := -1
+	for i, a := range alpha {
+		if a == "'V'" {
+			vi = i
+		}
+	}
+	vtok := "'" + v + "'"
+	var total, withV, panics, notFixed, badUTF8 int
+	type viol struct{ text string }
+	var mono, contract []string
+	monoN, contractN := 0, 0
+	idx := make([]int, maxLen)
+	for l := 1; l <= maxLen; l++ {
+		idx = idx[:l]
+		for i := range idx {
+			idx[i] = 0
+		}
+		for {
+			// the text of this index vector, with exactly one V
+			nv := 0
+			var b strings.Builder
+			for _, k := range idx {
+				if k == vi {
+					nv++
+				}
+				if k == vi {
+					b.WriteString(vtok)
+				} else {
+					b.WriteString(alpha[k])
+				}
+			}
+			total++
+			if nv == 1 {
+				withV++
+				s := b.String()
+				func() {
+					defer func() {
+						if e := recover(); e != nil {
+							panics++
+							if panics <= 5 {
+								t.Logf("PANIC %v on %q", e, strings.ReplaceAll(s, v, "<V>"))
+							}
+						}
+					}()
+					oa, _ := redA(s)
+					ob, _ := redB(s)
+					oc, _ := redC(s)
+					if again, m := redC(oc); again != oc || m != 0 {
+						notFixed++
+					}
+					if utf8.ValidString(s) && !utf8.ValidString(oc) {
+						badUTF8++
+					}
+					la, lb, lc := leaks(oa, v), leaks(ob, v), leaks(oc, v)
+					if !lb && lc {
+						monoN++
+						mono = append(mono, strings.ReplaceAll(s, v, "<V>"))
+					}
+					if !la && lc {
+						p := strings.Index(s, v)
+						if in, _ := r2A33Window(s, p, len(v)); in {
+							contractN++
+							contract = append(contract, strings.ReplaceAll(s, v, "<V>"))
+						}
+					}
+				}()
+			}
+			// next index vector
+			j := l - 1
+			for j >= 0 {
+				idx[j]++
+				if idx[j] < len(alpha) {
+					break
+				}
+				idx[j] = 0
+				j--
+			}
+			if j < 0 {
+				break
+			}
+		}
+	}
+	t.Logf("exhaustive over the alphabet %q (%d pieces), texts of 1 to %d pieces: %d texts, %d with one V; panics=%d not a fixed point=%d invalid UTF-8=%d; MONOTONE (B redacts, C leaks)=%d; CONTRACT (A redacts, a ';' ends A's window after V, C leaks)=%d",
+		name, len(alpha), maxLen, total, withV, panics, notFixed, badUTF8, monoN, contractN)
+	show := func(title string, list []string, n int) {
+		sort.Slice(list, func(i, j int) bool {
+			if len(list[i]) != len(list[j]) {
+				return len(list[i]) < len(list[j])
+			}
+			return list[i] < list[j]
+		})
+		t.Logf("== %s: %d; the shortest:", title, len(list))
+		for i, s := range list {
+			if i >= n {
+				break
+			}
+			t.Logf("   %q", s)
+		}
+	}
+	show("MONOTONE VIOLATIONS", mono, envInt("R2_EX_SHOW", 25))
+	show("CONTRACT VIOLATIONS", contract, envInt("R2_EX_SHOW", 25))
+	_ = fmt.Sprint
+}

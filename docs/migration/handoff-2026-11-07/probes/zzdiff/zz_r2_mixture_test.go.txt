@@ -1,0 +1,52 @@
+package zzdiff
+
+// R2: R's ordinary mixture (the same generator and label as TestRCOrdinaryMixture), every text that C destroys and neither A nor B does is classified: a shouted head sentence ("CREATE USER FORM",
+// "GRANT ACCESS ON REPORTS TO MANAGERS") before a label that is itself shouted ("PASSWORD '<w>'", "IDENTIFIED BY '<w>'").
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var r2Shouted = regexp.MustCompile(`(CREATE USER FORM|GRANT ACCESS ON REPORTS TO MANAGERS)`)
+var r2ShoutedLabel = regexp.MustCompile(`(PASSWORD|IDENTIFIED BY) '`)
+
+func TestR2MixtureNew(t *testing.T) {
+	n := envInt("RC_ON", 100000)
+	r := rngOf("recheck/ordinary")
+	bares := []string{"email", "name", "number", "tiger", "address"}
+	var newC, shoutedHead, shoutedBoth int
+	var other []string
+	for i := 0; i < n; i++ {
+		h1, h2 := otHeads[r.Intn(len(otHeads))], otHeads[r.Intn(len(otHeads))]
+		mid, tail := otMids[r.Intn(len(otMids))], otTails[r.Intn(len(otTails))]
+		g1, g2 := otGlue[r.Intn(len(otGlue))], otGlue[r.Intn(len(otGlue))]
+		w, b := rcWords[r.Intn(len(rcWords))], bares[r.Intn(len(bares))]
+		mid = strings.NewReplacer("{w}", w, "{b}", b).Replace(mid)
+		var text string
+		switch r.Intn(3) {
+		case 0:
+			text = h1 + g1 + mid + tail
+		case 1:
+			text = mid + g1 + h1 + tail
+		default:
+			text = h1 + " " + h2 + g1 + mid + g2 + "Then continue." + tail
+		}
+		a, b2, c := changed3(text)
+		if c && !a && !b2 {
+			newC++
+			sh := r2Shouted.MatchString(text)
+			shoutedHead += b2i(sh)
+			both := sh && r2ShoutedLabel.MatchString(text)
+			shoutedBoth += b2i(both)
+			if !both && len(other) < 10 {
+				other = append(other, text)
+			}
+		}
+	}
+	t.Logf("ordinary mixture (R's generator, %d texts): destroyed by C and by neither A nor B = %d; with a shouted head sentence = %d; with a shouted head sentence and a shouted label = %d; others: %d", n, newC, shoutedHead, shoutedBoth, newC-shoutedBoth)
+	for _, o := range other {
+		t.Logf("   other: %q", o)
+	}
+}

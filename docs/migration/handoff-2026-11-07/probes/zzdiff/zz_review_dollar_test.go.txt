@@ -1,0 +1,23 @@
+package zzdiff
+
+import "testing"
+
+// sqlLiteral reads the first "$$" of the whole match: a bare word that holds "$$" twice and ends with "$$".
+func TestZZDollarBareWord(t *testing.T) {
+	r := rngOf("third/dollar")
+	a, b := string(fill(r, 5, lowerSet)), string(fill(r, 5, lowerSet))
+	cases := []tcase{
+		{"bare word with one $$ at the end", "CREATE USER x IDENTIFIED BY " + a + "{S}$$;"},
+		{"bare word holding $$ twice, the last pair at the end", "CREATE USER x IDENTIFIED BY " + a + "$$" + b + "$$;"},
+		{"the same in lower case with more words after", "create user x identified by " + a + "$$" + b + "$$ and more"},
+		{"dollar quoted literal of letters, lower case, full stop", "create role x with password $$" + a + b + "$$."},
+	}
+	for _, c := range cases {
+		s := a
+		text := c.text
+		o, _ := oldR(text)
+		h, _ := newR(text)
+		t.Logf("f33a0b5 %-5s HEAD %-5s  %s", cell(o, s), cell(h, s), c.name)
+		_ = b
+	}
+}

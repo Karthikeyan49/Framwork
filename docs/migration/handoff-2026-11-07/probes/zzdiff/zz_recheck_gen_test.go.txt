@@ -1,0 +1,540 @@
+package zzdiff
+
+// Recheck generator (agent R): swallowed-evidence contexts. Every secret-shaped input is generated at run time from a label by a seeded generator.
+// A = f33a0b5, B = 05575d4, C = abd00d3.
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzf33"
+	"github.com/Karthikeyan49/Framwork/internal/zzfirst"
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+func redA(s string) (string, int) { return zzf33.Redact(s) }
+func redB(s string) (string, int) { return zzprev.Redact(s) }
+func redC(s string) (string, int) {
+	if os.Getenv("R2_C") == "first" { // r2: run the "C" side against abd00d3
+		return zzfirst.Redact(s)
+	}
+	return zzhead.Redact(s)
+}
+
+func envInt(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+// rcCase applies a case mode to the letters of s: 0 lower, 1 Title (each space separated word), 2 UPPER, 3 first word UPPER and the rest lower, 4 first word lower and the rest UPPER.
+func rcCase(s string, mode int) string {
+	switch mode {
+	case 0:
+		return strings.ToLower(s)
+	case 2:
+		return strings.ToUpper(s)
+	case 1:
+		b := []byte(strings.ToLower(s))
+		start := true
+		for i, c := range b {
+			if start && c >= 'a' && c <= 'z' {
+				b[i] = c - 32
+			}
+			start = c == ' ' || c == '\n' || c == '\t'
+		}
+		return string(b)
+	case 3, 4:
+		i := strings.IndexByte(s, ' ')
+		if i < 0 {
+			i = len(s)
+		}
+		if mode == 3 {
+			return strings.ToUpper(s[:i]) + strings.ToLower(s[i:])
+		}
+		return strings.ToLower(s[:i]) + strings.ToUpper(s[i:])
+	}
+	return s
+}
+
+type kv struct{ k, v string }
+
+var rcHeads = []string{"create user", "create role", "create group", "create login", "alter user", "alter role", "alter group", "alter login", "create or replace user", "grant all on db.* to", "grant select on orders to"}
+
+var rcNames = []kv{{"plain", "bob"}, {"mysql", "'bob'@'%'"}, {"dq", `"app"`}, {"apos", "o'brien"}, {"bt", "`app`"}, {"under", "app_01"}}
+
+var rcBetween = []kv{
+	{"none", ""}, {"login", " with login"}, {"poss", " with the manager's rights"}, {"poss2", " for the owner's use"}, {"comment-nl", " -- the team's account\n  "},
+	{"comment-blk", " /* it's fine */"}, {"paren", " (the team's account)"}, {"stray-dq", ` "`}, {"stray-bt", " `"}, {"dollar", " with cost $$"}, {"stray-sq", " 'x"},
+	{"limit", " with connection limit 5"}, {"inrole", " in role readers"}, {"valid", " valid until 'infinity'"}, {"comment-sq", " comment 'it''s fine'"}, {"require", " require ssl"},
+	{"grant-word", " (please grant access)"}, {"head-word", " (create user accounts nightly)"}, {"semi-before-lit", " comment 'a;b'"}, {"alter-word", " and alter role names"},
+}
+
+var rcIdent = []kv{{"ident", "identified by"}, {"ident-with", "identified with mysql_native_password by"}}
+var rcPw = []kv{{"pw", "password"}, {"pw-with", "with password"}, {"pw-login", "login password"}, {"pw-enc", "encrypted password"}, {"pw-with-login", "with login password"}}
+
+var rcLits = []string{"single", "single", "single", "double", "dollar", "bare", "estr", "bslash", "esc"}
+
+var rcAfter = []kv{
+	{"end", ""}, {"semi", ";"}, {"semi-sp", " ;"}, {"semi-nl", "\n;"}, {"semi-nl2", ";\nselect 1;"}, {"opt-valid-semi", " valid until 'infinity';"}, {"opt-limit-semi", " connection limit 5;"},
+	{"opt-expire-semi", " password expire;"}, {"opt-valid", " valid until 'infinity'"}, {"second-user", ", 'b'@'%' identified by '{T}';"}, {"second-user-nosemi", ", 'b'@'%' identified by '{T}'"},
+	{"fullstop", "."}, {"sentence", ". Then restart the service."}, {"sentence-semi", ". Then restart; done."}, {"word", " and then restart."}, {"line", "\nselect 1"}, {"comment", " -- initial password"},
+	{"paren", ")"}, {"more-nosemi", " and create user z identified by '{T}' too"}, {"semi-comment", "; -- it's done"},
+	{"apos-after-semi", " and the owner's note;"}, {"dq-after-semi", ` "x";`}, {"semi-in-literal", " comment 'a;b1'"}, {"head-after", " and then grant read access to the team."}, {"apos-after", " and the owner's note."},
+	{"second-pw", " login password '{T}' valid until 'infinity';"},
+}
+
+var rcPre = []string{
+	"", "", "", "Run the script: ", "Please grant access to the team, then run: ", "We create user accounts nightly. Run ", "Alter role names are shown on the page. ",
+	"Create user accounts for the manager's team. Then run: ", "Here's the SQL: ", "-- the team's setup\n", "PLEASE GRANT ACCESS TO THE TEAM, THEN RUN: ", "Grant the owner's team read access, then run: ",
+	"create group chats per department; then run: ", "It's the owner's database. ", "/* it's a script */\n", "Don't forget: ", "Admins can create role templates. ", "café 日本 ",
+}
+
+var rcPost = []string{"", "", "", " and tell me.", "\n-- done", " Then restart; done.", "\nselect 1;", "'", `"`, " -- it's temporary", "\n", " Afterwards create user reports; the owner's list.", " Then grant read access."}
+
+var rcSeps = []string{" and ", "\n", ";\n", ". ", " ; ", " then ", "\n\n", ", ", "; ", " then grant access and ", ". Alter role names are listed; ", " and create group chats; ", " -- the team's\n"}
+
+type rcWrap struct {
+	name, open, close string
+	esc               func(string) string
+}
+
+var rcWrappers = func() []rcWrap {
+	dq := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+	js := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) }
+	id := func(s string) string { return s }
+	return []rcWrap{
+		{"none", "", "", id}, {"none", "", "", id}, {"prose", "Run this on the database: ", "", id}, {"psql-dq", `psql -c "`, `"`, dq}, {"mysql-dq", `mysql -e "`, `"`, dq},
+		{"json", `{"sql": "`, `"}`, js}, {"json-raw", `{"sql": "`, `"}`, dq}, {"python", `cur.execute("`, `")`, js}, {"span", "`", "`", id}, {"fence", "```sql\n", "\n```", id},
+		{"yaml", "- run: ", "", id}, {"pipe", "| ", " |", id},
+	}
+}()
+
+type rcStmt struct {
+	head, name, between, clauseKind, lit, afterKind string
+	hc, cc                                          int
+	kind                                            string // ident | pw
+	secrets                                         []string
+	shapes                                          []string
+	secret                                          string
+	text                                            string
+	quoted                                          bool
+}
+
+func rcLiteral(form, secret string) (string, bool) {
+	switch form {
+	case "single":
+		return "'" + secret + "'", true
+	case "double":
+		return `"` + secret + `"`, true
+	case "dollar":
+		return "$$" + secret + "$$", true
+	case "bare":
+		return secret, false
+	case "estr":
+		return "E'" + secret + "'", true
+	case "bslash":
+		return "'" + secret + `\'`, true
+	case "esc":
+		return `'x\'` + secret + "'", true
+	}
+	panic(form)
+}
+
+type rcText struct {
+	text           string
+	stmts          []*rcStmt
+	wrapper        string
+	pre, post      string
+	preIdx, postIx int
+	seps           []string
+}
+
+func rcStmtMake(r, sr *rand.Rand) *rcStmt {
+	st := &rcStmt{}
+	headBase := rcHeads[r.Intn(len(rcHeads))]
+	isGrant := strings.HasPrefix(headBase, "grant")
+	st.hc, st.cc = r.Intn(5), r.Intn(5)
+	nm := rcNames[r.Intn(len(rcNames))]
+	bw := rcBetween[r.Intn(len(rcBetween))]
+	st.kind = "pw"
+	if isGrant || r.Intn(100) < 55 {
+		st.kind = "ident"
+	}
+	var cl kv
+	if st.kind == "ident" {
+		cl = rcIdent[r.Intn(len(rcIdent))]
+	} else {
+		cl = rcPw[r.Intn(len(rcPw))]
+	}
+	form := rcLits[r.Intn(len(rcLits))]
+	for st.kind == "pw" && form == "bare" || st.kind == "ident" && form == "estr" {
+		form = rcLits[r.Intn(len(rcLits))]
+	}
+	st.shapes = append(st.shapes, shapeNames[r.Intn(len(shapeNames))])
+	st.secret = secretOf(sr, st.shapes[0], []int{8, 12, 20}[r.Intn(3)])
+	st.secrets = []string{st.secret}
+	lit, quoted := rcLiteral(form, st.secret)
+	st.quoted = quoted
+	af := rcAfter[r.Intn(len(rcAfter))]
+	after := af.v
+	if strings.Contains(after, "{T}") {
+		sh := shapeNames[r.Intn(len(shapeNames))]
+		st.shapes = append(st.shapes, sh)
+		t2 := secretOf(sr, sh, 12)
+		st.secrets = append(st.secrets, t2)
+		after = strings.ReplaceAll(after, "{T}", t2)
+	}
+	st.head, st.name, st.between, st.clauseKind, st.lit, st.afterKind = rcCase(headBase, st.hc), nm.k, bw.k, cl.k, form, af.k
+	st.text = rcCase(headBase, st.hc) + " " + nm.v + rcCase(bw.v, st.cc) + " " + rcCase(cl.v, st.cc) + " " + lit + after
+	return st
+}
+
+func rcMake(r, sr *rand.Rand) *rcText {
+	nst := 1
+	if p := r.Intn(100); p >= 95 {
+		nst = 3
+	} else if p >= 70 {
+		nst = 2
+	}
+	t := &rcText{}
+	var body strings.Builder
+	for i := 0; i < nst; i++ {
+		st := rcStmtMake(r, sr)
+		if i > 0 {
+			sep := rcSeps[r.Intn(len(rcSeps))]
+			body.WriteString(sep)
+			t.seps = append(t.seps, sep)
+		}
+		body.WriteString(st.text)
+		t.stmts = append(t.stmts, st)
+	}
+	w := rcWrappers[r.Intn(len(rcWrappers))]
+	t.preIdx, t.postIx = r.Intn(len(rcPre)), r.Intn(len(rcPost))
+	t.pre, t.post, t.wrapper = rcPre[t.preIdx], rcPost[t.postIx], w.name
+	t.text = t.pre + w.open + w.esc(body.String()) + w.close + t.post
+	return t
+}
+
+func isLetters(secret string) bool { return !hasDigitOrSymbol(secret) }
+
+// shoutOf: the head and the keyword of the clause of the statement are written in capitals (the notion of the code: capitals of the keyword and of the head).
+func (st *rcStmt) shoutOf() bool {
+	head := st.head
+	kw := "identified"
+	if st.kind == "pw" {
+		kw = "password"
+	}
+	_ = kw
+	return strings.ToUpper(head) == head && (st.cc == 2 || st.cc == 3) // mode 3 upper first word; mode 2 all upper
+}
+
+// rcClassify says whether a regression (A redacted the secret, C leaks it) is a class that ADR104 item 16 a names or a known residual of the facts, and gives the family. It reads the final text
+// after the literal (my own predicates, not the review's): "named: ..." or "UNNAMED: ...".
+func rcClassify(t *rcText, st *rcStmt, secret string) string {
+	idx := strings.Index(t.text, secret)
+	if idx < 0 {
+		return "UNNAMED: secret not found in text"
+	}
+	rest := t.text[idx+len(secret):]
+	closeLen := 0
+	switch st.lit {
+	case "single", "double", "estr", "esc":
+		closeLen = 1
+	case "dollar", "bslash":
+		closeLen = 2
+	}
+	if st.lit == "bslash" && strings.HasPrefix(rest, "\\\\") { // a doubled backslash of an escaping wrapper, then the quote
+		closeLen = 3
+	}
+	if closeLen > len(rest) {
+		closeLen = len(rest)
+	}
+	after := rest[closeLen:]
+	next := strings.TrimLeft(after, " \t")
+	nextQuote := next != "" && strings.IndexByte("\"'`", next[0]) >= 0
+	hasSemi := strings.Contains(after, ";")
+	letters := isLetters(secret)
+	shout := st.shoutOf()
+	switch {
+	case !st.quoted && letters && rcBareQuoteTail.MatchString(tokenAfter(t.text, idx+len(secret))):
+		return "named: 16a a bare word of letters followed by a closing quote"
+	case st.quoted && letters && !shout && st.lit == "bslash":
+		return "named: facts (a) a literal that ends in a backslash"
+	case st.quoted && letters && !shout && !hasSemi && !nextQuote:
+		return "named: 16a lower/mixed case SQL, no ';' and no closing quote after the literal"
+	case st.kind == "pw" && st.name == "apos" && letters && !nextQuote && !strings.HasPrefix(strings.TrimLeft(after, " \t\r\n"), ";"):
+		return "named: facts (b) an apostrophe in the role name, an option after PASSWORD"
+	case st.kind == "pw" && st.quoted && letters && hasSemi && !strings.HasPrefix(strings.TrimLeft(after, " \t\r\n"), ";"):
+		return "UNNAMED: PASSWORD literal, something other than ';' next, a ';' later (hidden by a quote that is not SQL's)"
+	case st.lit == "bslash" || strings.HasSuffix(strings.TrimRight(t.text[:idx], " "), "\\'"):
+		return "UNNAMED: a literal with a backslash before a quote swallows the next clause"
+	}
+	return "UNNAMED: other"
+}
+
+var rcBareQuoteTail = regexp.MustCompile(`^[)}\]\.,]{0,2}["']`)
+
+// tokenAfter is the text from pos up to the next blank or ';'.
+func tokenAfter(text string, pos int) string {
+	end := pos
+	for end < len(text) && !strings.ContainsRune(" \t\r\n;", rune(text[end])) {
+		end++
+	}
+	return text[pos:end]
+}
+
+// rcDims is the description of one secret's statement and its context, for the breakdown of a group.
+func rcDims(t *rcText, st *rcStmt) map[string]string {
+	preHead := "no"
+	lp := strings.ToLower(t.pre)
+	if strings.Contains(lp, "grant") || strings.Contains(lp, "create ") || strings.Contains(lp, "alter ") {
+		preHead = "head-word-in-prose"
+	}
+	return map[string]string{
+		"kind": st.kind, "clause": st.clauseKind, "lit": st.lit, "after": st.afterKind, "between": st.between, "name": st.name, "wrapper": t.wrapper,
+		"pre": preHead + "/" + strconv.Itoa(t.preIdx), "hc": strconv.Itoa(st.hc), "cc": strconv.Itoa(st.cc), "nstmt": strconv.Itoa(len(t.stmts)),
+		"shape": rcShapeClass(st.secret), "shout": strconv.FormatBool(st.shoutOf()),
+	}
+}
+
+func rcShapeClass(s string) string {
+	if hasDigitOrSymbol(s) {
+		return "digit/symbol"
+	}
+	return "letters"
+}
+
+type rcGroup struct {
+	n     int
+	ex    string
+	dims  map[string]map[string]int
+	named string
+}
+
+func (g *rcGroup) add(dims map[string]string, ex string) {
+	g.n++
+	if g.ex == "" {
+		g.ex = ex
+	}
+	if g.dims == nil {
+		g.dims = map[string]map[string]int{}
+	}
+	for k, v := range dims {
+		if g.dims[k] == nil {
+			g.dims[k] = map[string]int{}
+		}
+		g.dims[k][v]++
+	}
+}
+
+func topVals(m map[string]int, k int) string {
+	type e struct {
+		v string
+		n int
+	}
+	var es []e
+	for v, n := range m {
+		es = append(es, e{v, n})
+	}
+	sort.Slice(es, func(i, j int) bool {
+		if es[i].n != es[j].n {
+			return es[i].n > es[j].n
+		}
+		return es[i].v < es[j].v
+	})
+	var parts []string
+	for i, x := range es {
+		if i >= k {
+			parts = append(parts, fmt.Sprintf("...+%d", len(es)-k))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s:%d", x.v, x.n))
+	}
+	return strings.Join(parts, " ")
+}
+
+func maskAll(text string, secrets []string) string {
+	for i, s := range secrets {
+		text = strings.ReplaceAll(text, s, fmt.Sprintf("<S%d>", i+1))
+	}
+	return text
+}
+
+// TestRCSecretsDifferential: the main generator of the recheck. Compares A, B and C over swallowed-evidence contexts.
+func TestRCSecretsDifferential(t *testing.T) {
+	n := envInt("RC_N", 50000)
+	label := os.Getenv("RC_LABEL")
+	if label == "" {
+		label = "recheck/main"
+	}
+	r, sr := rngOf(label+"/dims"), rngOf(label+"/secrets")
+	var cells [8]int // bit 4: A leaks, bit 2: B leaks, bit 1: C leaks
+	regAll := map[string]*rcGroup{}    // A redacts, C leaks (by key)
+	regPrev := map[string]*rcGroup{}   // A redacts, B leaks (what 05575d4 had lost)
+	monoViol := map[string]*rcGroup{}  // B redacts, C leaks
+	gainGroups := map[string]*rcGroup{} // A leaks, C redacts
+	var changedViol, countViol, notFixed, nonDet, badUTF8, panics, texts, secrets int
+	var examples []string
+	for i := 0; i < n; i++ {
+		tx := rcMake(r, sr)
+		texts++
+		var outA, outB, outC string
+		var nA, nB, nC int
+		func() {
+			defer func() {
+				if e := recover(); e != nil {
+					panics++
+					examples = append(examples, fmt.Sprintf("PANIC %v on %q", e, maskAll(tx.text, nil)))
+				}
+			}()
+			outA, nA = redA(tx.text)
+			outB, nB = redB(tx.text)
+			outC, nC = redC(tx.text)
+		}()
+		_ = nA
+		if (outB != tx.text) && outC == tx.text {
+			changedViol++
+			if len(examples) < 20 {
+				examples = append(examples, "B changed but C did not: "+fmt.Sprintf("%q", tx.text))
+			}
+		}
+		if nC < nB {
+			countViol++
+			if len(examples) < 20 {
+				examples = append(examples, fmt.Sprintf("count C=%d < B=%d: %q", nC, nB, tx.text))
+			}
+		}
+		if again, m := redC(outC); again != outC || m != 0 {
+			notFixed++
+			if len(examples) < 20 {
+				examples = append(examples, fmt.Sprintf("NOT A FIXED POINT: %q -> %q -> %q", tx.text, outC, again))
+			}
+		}
+		if o2, _ := redC(tx.text); o2 != outC {
+			nonDet++
+		}
+		if utf8.ValidString(tx.text) && !utf8.ValidString(outC) {
+			badUTF8++
+		}
+		all := []string{}
+		for _, st := range tx.stmts {
+			all = append(all, st.secrets...)
+		}
+		for _, st := range tx.stmts {
+			for _, sec := range st.secrets {
+				secrets++
+				la, lb, lc := leaks(outA, sec), leaks(outB, sec), leaks(outC, sec)
+				cell := b2i(la)<<2 | b2i(lb)<<1 | b2i(lc)
+				cells[cell]++
+				d := rcDims(tx, st)
+				ex := maskAll(tx.text, all)
+				key := ""
+				if sec != st.secret {
+					d["after"] = "SECOND-CLAUSE:" + st.afterKind
+				}
+				named := ""
+				if sec != st.secret {
+					st2 := *st
+					st2.lit, st2.quoted, st2.cc, st2.name = "single", true, 0, "plain"
+					st2.kind = "ident"
+					if st.afterKind == "second-pw" {
+						st2.kind = "pw"
+					}
+					named = rcClassify(tx, &st2, sec)
+					if strings.HasPrefix(named, "named") {
+						named = "named(2nd clause)" + strings.TrimPrefix(named, "named")
+					} else {
+						named = "UNNAMED(2nd clause)"
+					}
+				} else {
+					named = rcClassify(tx, st, sec)
+				}
+				key += named + " | " + st.kind + " | " + st.lit + " | " + rcShapeClass(sec) + " | shout=" + strconv.FormatBool(st.shoutOf())
+				add := func(m map[string]*rcGroup) {
+					g := m[key]
+					if g == nil {
+						g = &rcGroup{named: named}
+						m[key] = g
+					}
+					g.add(d, ex)
+				}
+				if !la && lc {
+					add(regAll)
+				}
+				if !la && lb {
+					add(regPrev)
+				}
+				if !lb && lc {
+					add(monoViol)
+					if len(examples) < 30 {
+						examples = append(examples, fmt.Sprintf("MONOTONE VIOLATION (secret %q of the text): text=%q\n      B=%q\n      C=%q", maskAll(sec, nil)[:0]+"S?", ex, maskAll(outB, all), maskAll(outC, all)))
+					}
+				}
+				if la && !lc {
+					add(gainGroups)
+				}
+			}
+		}
+	}
+	t.Logf("texts=%d secrets=%d  cells (A leaks,B leaks,C leaks): none=%d only-C=%d only-B=%d B+C=%d only-A=%d A+C=%d A+B=%d all=%d", texts, secrets,
+		cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6], cells[7])
+	t.Logf("REGRESSION vs f33a0b5 (A redacts, C leaks) = %d   (A redacts, B leaks) = %d   MONOTONE VIOLATIONS (B redacts, C leaks) = %d   GAIN (A leaks, C redacts) = %d",
+		cells[1]+cells[3], cells[2]+cells[3], cells[1]+cells[5], cells[4]+cells[6])
+	t.Logf("text-level: B changed & C unchanged=%d  count(C)<count(B)=%d  not a fixed point=%d  non-deterministic=%d  invalid UTF-8=%d  panics=%d", changedViol, countViol, notFixed, nonDet, badUTF8, panics)
+	for _, e := range examples {
+		t.Logf("  %s", e)
+	}
+	dump := func(title string, m map[string]*rcGroup, maxEx int) {
+		keys := make([]string, 0, len(m))
+		tot := 0
+		for k := range m {
+			keys = append(keys, k)
+			tot += m[k].n
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if m[keys[i]].n != m[keys[j]].n {
+				return m[keys[i]].n > m[keys[j]].n
+			}
+			return keys[i] < keys[j]
+		})
+		t.Logf("== %s: %d secrets in %d groups", title, tot, len(keys))
+		named, unnamed := 0, 0
+		for _, k := range keys {
+			if strings.HasPrefix(m[k].named, "named") {
+				named += m[k].n
+			} else {
+				unnamed += m[k].n
+			}
+		}
+		t.Logf("   named by item 16 a / facts residuals: %d; not named: %d", named, unnamed)
+		for i, k := range keys {
+			if i >= maxEx {
+				t.Logf("   ... %d more groups", len(keys)-maxEx)
+				break
+			}
+			g := m[k]
+			t.Logf("%6d  %s\n         e.g. %q", g.n, k, g.ex)
+			if os.Getenv("RC_DIMS") != "" {
+				for _, dk := range []string{"after", "between", "name", "wrapper", "pre", "hc", "cc", "clause", "nstmt"} {
+					t.Logf("         %-8s %s", dk, topVals(g.dims[dk], 8))
+				}
+			}
+		}
+	}
+	dump("REGRESSIONS against f33a0b5 (A redacts, C leaks)", regAll, envInt("RC_GROUPS", 30))
+	dump("what 05575d4 had lost against f33a0b5 (A redacts, B leaks)", regPrev, 8)
+	dump("MONOTONE VIOLATIONS (B redacts, C leaks)", monoViol, 30)
+	dump("GAINS against f33a0b5 (A leaks, C redacts)", gainGroups, 6)
+}

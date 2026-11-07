@@ -1,0 +1,94 @@
+package zzdiff
+
+// R2 targeted cases through four redactors: A = f33a0b5, B = 05575d4, F = abd00d3 (first form), C = 45edf24 (second form). {S}, {T} and {U} are generated at run time.
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+type r2c struct{ name, text string }
+
+// r2Cases prints, per case and shape of {S}: one letter per redactor (A B F C), "." when the generated value is gone and "L" when it leaks; {T} (alnum) and {U} (letters) likewise after a bar.
+func r2Cases(t *testing.T, title string, cases []r2c, label string, n int, shapes []string, showOut bool) {
+	t.Helper()
+	t.Logf("== %s  (cell = A B F C = f33a0b5 05575d4(B) abd00d3(F) 45edf24(C): the order is A B F C; '.' redacted, 'L' leaks)", title)
+	if shapes == nil {
+		shapes = []string{"letters", "lower", "upper", "wordword", "punct", "alnum"}
+	}
+	for _, c := range cases {
+		sr := rngOf(label + "/" + c.name)
+		var cells []string
+		var lastOut string
+		for _, shape := range shapes {
+			s := secretOf(sr, shape, n)
+			tt := secretOf(sr, "alnum", n)
+			u := secretOf(sr, "letters", n)
+			text := strings.NewReplacer("{S}", s, "{T}", tt, "{U}", u).Replace(c.text)
+			oa, _ := redA(text)
+			ob, _ := redB(text)
+			of, _ := redF(text)
+			oc, _ := redC(text)
+			cell := lc(leaks(oa, s)) + lc(leaks(ob, s)) + lc(leaks(of, s)) + lc(leaks(oc, s))
+			if strings.Contains(c.text, "{T}") {
+				cell += "|T=" + lc(leaks(oa, tt)) + lc(leaks(ob, tt)) + lc(leaks(of, tt)) + lc(leaks(oc, tt))
+			}
+			if strings.Contains(c.text, "{U}") {
+				cell += "|U=" + lc(leaks(oa, u)) + lc(leaks(ob, u)) + lc(leaks(of, u)) + lc(leaks(oc, u))
+			}
+			cells = append(cells, fmt.Sprintf("%s=%s", shape[:min(3, len(shape))], cell))
+			lastOut = strings.NewReplacer(s, "<S>", tt, "<T>", u, "<U>").Replace(oc)
+		}
+		t.Logf("%-58s %s", c.name, strings.Join(cells, " "))
+		if showOut {
+			t.Logf("      C output (last shape): %q", lastOut)
+		}
+	}
+}
+
+func TestR2Monotone(t *testing.T) {
+	bs := "\\"
+	r2Cases(t, "monotone: overlaps, nested edits, adjacent clauses, the parity accident", []r2c{
+		{"u1 TR-01: ident literal ends in a backslash, PASSWORD after", "create user a identified by '{U}" + bs + "' password '{T}';"},
+		{"u2 the same after a possessive", "create user bob with the manager's rights identified by '{U}" + bs + "' password '{T}';"},
+		{"u3 bare word password is the value (hidden ';')", "create user x with the manager's rights identified by password '{S}';"},
+		{"u4 bare word password, visible ';'", "create user x identified by password '{S}';"},
+		{"u5 NESTED: PASSWORD literal inside a double quoted ident literal, ';' visible", "create user a identified by \"x password '{S}' y\";"},
+		{"u6 NESTED, hidden ';'", "create user a with the manager's rights identified by \"x password '{S}' y\";"},
+		{"u7 ADJACENT: ident literal then PASSWORD with no blank", "create user a identified by '{U}'password '{S}';"},
+		{"u8 three overlapping: ident bs, password, password", "create user a identified by '{U}" + bs + "' password '{T}" + bs + "' password '{S}';"},
+		{"u9 shouted overlap", "CREATE USER a IDENTIFIED BY '{U}" + bs + "' PASSWORD '{T}';"},
+		{"u10 parity accident, 2 heads (generator minimal text)", "grant ON  TO 'identified BY '" + bs + "'IHQ'$$$$;''create user`identified by '" + bs + "'eam'password '{S}'\n;"},
+		{"u11 the same, the name quoted and an ordinary clause", "grant ON  TO 'identified BY '" + bs + "'IHQ'$$$$;''create user`identified by 'eamx'password '{S}'\n;"},
+	}, "r2/mono", 12, nil, true)
+}
+
+func TestR2ContractFamilies(t *testing.T) {
+	bs := "\\"
+	r2Cases(t, "contract families: A redacts, a ';' follows", []r2c{
+		{"c1 ident ends in a backslash", "create user a identified by '{S}" + bs + "';"},
+		{"c2 the same after a possessive", "create user bob with the manager's rights identified by '{S}" + bs + "';"},
+		{"c3 Oracle: double quoted ending in a backslash", "alter user scott identified by \"{S}" + bs + "\";"},
+		{"c4 ident literal starts with an escaped quote", "create user a identified by '" + bs + "'{S}';"},
+		{"c5 OR REPLACE head after the clause, hidden ';'", "alter role a with the owner's use identified by '{S}' create or replace user q;"},
+		{"c6 OR REPLACE head after the clause, visible ';'", "alter role a identified by '{S}' create or replace user q;"},
+		{"c7 OR REPLACE head BEFORE the clause (the tree's only head)", "create or replace user a with the owner's use identified by '{S}';"},
+		{"c8 nameless: ident in the name position, PASSWORD after, hidden ';'", "create user it's identified by '{T}' password '{S}';"},
+		{"c9 a plain statement, two clauses, hidden ';'", "create user bob with the manager's rights identified by '{T}' password '{S}';"},
+		{"c10 head, a comma list, ';' hidden by a possessive", "create user o'brien identified by '{T}', 'b'@'%' identified by '{S}';"},
+		{"c11 GRANT, apostrophe in the target name", "grant all on db.* to o'brien identified by '{S}';"},
+		{"c12 GRANT with grant option, hidden ';'", "grant all on db.* to 'bob'@'%' with grant option -- the team's\n identified by '{S}';"},
+		{"c13 GRANT target with a possessive in a comment before", "grant select on orders /* the owner's */ to bob identified by '{S}';"},
+		{"c14 ALTER, PASSWORD with names that are options", "alter role with password '{S}' valid until 'infinity';"},
+		{"c15 PASSWORD after a comment (A's shape needs it directly)", "create role o'brien login -- note\n password '{S}';"},
+		{"c16 two heads, the first plain, the second OR REPLACE, clause between", "create user a for the owner's use identified by '{S}' create or replace user b identified by '{T}';"},
+		{"c17 E'..' PASSWORD after an apostrophe", "create role o'brien login password E'{S}' valid until 'infinity';"},
+		{"c18 $$..$$ PASSWORD", "create role o'brien login password $$" + "{S}" + "$$ valid until 'infinity';"},
+		{"c19 double quoted PASSWORD after a stray back quote", "alter role `a login password \"{S}\" valid until 'infinity';"},
+		{"c20 ident WITH plugin BY", "create user bob with the manager's rights identified with mysql_native_password by '{S}';"},
+		{"c21 ident, newline between the words", "create user bob with the manager's rights identified\nby '{S}';"},
+		{"c22 CREATE ROLE ... PASSWORD with ENCRYPTED and an apostrophe name", "create role o'brien with encrypted password '{S}' createdb;"},
+		{"c23 literal of 200 characters", "create user bob with the manager's rights identified by '" + strings.Repeat("a", 190) + "{S}';"},
+	}, "r2/contract", 12, nil, false)
+}

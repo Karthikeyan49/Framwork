@@ -1,0 +1,17 @@
+package zzdiff
+
+import (
+	"time"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzf33"
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+)
+
+func zzf33RuleTimes(set []string, n int) ([]string, []time.Duration)  { return zzf33.RuleTimes(set, n) }
+func zzheadRuleTimes(set []string, n int) ([]string, []time.Duration) { return zzhead.RuleTimes(set, n) }
+func zzf33AssignTime(set []string, n int) (time.Duration, time.Duration) {
+	return zzf33.AssignmentTime(set, n)
+}
+func zzheadAssignTime(set []string, n int) (time.Duration, time.Duration) {
+	return zzhead.AssignmentTime(set, n)
+}

@@ -1,0 +1,59 @@
+package zzdiff
+
+// generated: the surviving mutants of mut_r2.py as scratch packages
+
+import (
+	"github.com/Karthikeyan49/Framwork/internal/zzmN01"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN02"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN03"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN04"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN05"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN06"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN07"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN08"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN09"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN10"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN11"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN12"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN13"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN14"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN15"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN16"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN17"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN18"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN19"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN20"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN21"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN22"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN23"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN24"
+	"github.com/Karthikeyan49/Framwork/internal/zzmN25"
+)
+
+var r2Mutants = map[string]func(string) (string, int){
+	"N01": zzmN01.Redact,
+	"N02": zzmN02.Redact,
+	"N03": zzmN03.Redact,
+	"N04": zzmN04.Redact,
+	"N05": zzmN05.Redact,
+	"N06": zzmN06.Redact,
+	"N07": zzmN07.Redact,
+	"N08": zzmN08.Redact,
+	"N09": zzmN09.Redact,
+	"N10": zzmN10.Redact,
+	"N11": zzmN11.Redact,
+	"N12": zzmN12.Redact,
+	"N13": zzmN13.Redact,
+	"N14": zzmN14.Redact,
+	"N15": zzmN15.Redact,
+	"N16": zzmN16.Redact,
+	"N17": zzmN17.Redact,
+	"N18": zzmN18.Redact,
+	"N19": zzmN19.Redact,
+	"N20": zzmN20.Redact,
+	"N21": zzmN21.Redact,
+	"N22": zzmN22.Redact,
+	"N23": zzmN23.Redact,
+	"N24": zzmN24.Redact,
+	"N25": zzmN25.Redact,
+}

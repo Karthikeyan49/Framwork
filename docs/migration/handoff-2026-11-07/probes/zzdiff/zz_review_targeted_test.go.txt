@@ -1,0 +1,103 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+)
+
+type tcase struct{ name, text string }
+
+// cell: "ok" the secret is gone, "LEAK" it is in the output
+func cell(out, s string) string {
+	if leaks(out, s) {
+		return "LEAK"
+	}
+	return "ok"
+}
+
+func runCases(t *testing.T, title string, cases []tcase, label string, n int) {
+	t.Logf("== %s (secret length %d; cell = f33a0b5/HEAD)", title, n)
+	for _, c := range cases {
+		sr := rngOf(label + "/" + c.name)
+		var cells []string
+		for _, shape := range shapeNames {
+			s := secretOf(sr, shape, n)
+			text := strings.ReplaceAll(c.text, "{S}", s)
+			o, _ := oldR(text)
+			h, _ := newR(text)
+			co, ch := cell(o, s), cell(h, s)
+			mark := co + "/" + ch
+			if co == "ok" && ch == "LEAK" {
+				mark = "REGRESSION"
+			}
+			cells = append(cells, shape+"="+mark)
+		}
+		t.Logf("%-58s %s", c.name, strings.Join(cells, " "))
+	}
+}
+
+func TestZZTargetedNamed(t *testing.T) {
+	runCases(t, "the classes that ADR104 item 16 a and b name as lost", []tcase{
+		{"N1 quoted, full stop after", "create user app identified by '{S}'."},
+		{"N1 quoted, a word after", "create user app identified by '{S}' and restart."},
+		{"N1 quoted, a line after", "create user app identified by '{S}'\nselect 1"},
+		{"N1 password literal, full stop", "alter role app with password '{S}'."},
+		{"N2 bare word inside mysql -e \"...\"", "mysql -e \"CREATE USER app IDENTIFIED BY {S}\""},
+		{"N3 == quoted", "if token == '{S}' then stop"},
+		{"N3 == double quoted", "if (password == \"{S}\") {"},
+		{"N4a default login line", "default login anonymous password {S}"},
+		{"N4b machine host.dot password", "machine host.example.com password {S}"},
+	}, "third/targeted/named", 12)
+}
+
+func TestZZTargetedHypotheses(t *testing.T) {
+	runCases(t, "unnamed forms (my hypotheses)", []tcase{
+		{"H1a apostrophe between head and clause, then ;", "create user bob with the manager's rights identified by '{S}';"},
+		{"H1b same, SHOUTED head only", "CREATE USER bob with the manager's rights identified by '{S}';"},
+		{"H1c apostrophe in a comment line before clause", "create user bob -- the team's account\n identified by '{S}';"},
+		{"H1d earlier prose statement with possessive, then SQL", "Create user accounts for the manager's team. Then run: create user bob identified by '{S}';"},
+		{"H1e possessive in a role name comment (block comment)", "alter user bob /* it's the admin */ identified by '{S}';"},
+		{"H1f two statements, second after a possessive", "create user a identified by 'x1y2z3w4'; create user b for the owner's use identified by '{S}';"},
+		{"H1g balanced apostrophes (control)", "create user bob with the manager's and the owner's rights identified by '{S}';"},
+		{"H1h postgres: password literal after a possessive", "create role bob with the owner's login password '{S}';"},
+		{"H2a postgres literal ending with a backslash, then ;", "create user bob password '{S}\\'; select 1;"},
+		{"H2b same, shouted", "CREATE USER bob PASSWORD '{S}\\'; SELECT 1;"},
+		{"H2c ALTER ROLE ... PASSWORD with backslash at the end", "alter role app with password '{S}\\';"},
+		{"H5a apostrophe, then a quote, then ;  (psql -c wrapper)", "psql -c \"create user bob for the owner's use identified by '{S}'\""},
+		{"H6a double quote opened and not closed before the clause", "create user bob \"identified by '{S}';"},
+		{"H6b back quote before the clause", "create user bob `x identified by '{S}';"},
+		{"H7a $$ before the clause", "create user bob with cost $$ identified by '{S}';"},
+		{"H8 no ; and a closing paren (call)", "db.exec(\"create user bob identified by '{S}'\")"},
+		{"H9 lower-case multi-line script without ; (first of two)", "create user bob identified by '{S}'\ncreate user alice identified by 'abcdefgh'"},
+		{"H9b lower-case multi-line script without ; (second of two)", "create user alice identified by 'abcdefgh'\ncreate user bob identified by '{S}'"},
+		{"H9c same, with ; at the end of each", "create user alice identified by 'abcdefgh';\ncreate user bob identified by '{S}';"},
+		{"H10 shouted head, clause in lower case", "CREATE USER bob identified by '{S}'. Then restart."},
+		{"H10b head lower case, clause shouted", "create user bob IDENTIFIED BY '{S}'. Then restart."},
+		{"H11 title case, full stop after", "Create User bob Identified By '{S}'."},
+	}, "third/targeted/hyp", 12)
+}
+
+// The rows of the table of TH-01 (secret of letters only, and the same with a digit as the control).
+func TestZZTH01Rows(t *testing.T) {
+	bsq := "\x5c" + `"` // a backslash and a double quote: the escape of a quote in JSON, Python and the shell
+	rows := []tcase{
+		{"1 possessive between the head and the clause", "create user bob with the manager's rights identified by '{S}';"},
+		{"2 apostrophe in a comment line", "create user bob -- the team's account\n  identified by '{S}';"},
+		{"3 prose before: a possessive after an earlier head", "Create user accounts for the manager's team. Then run: create user bob identified by '{S}';"},
+		{"4 second statement after a possessive", "create user a identified by 'x1y2z3w4'; create user b for the owner's use identified by '{S}';"},
+		{"4b clean second statement after a first one that has a possessive", "create user a for the owner's use identified by 'x1y2z3w4'; create user b identified by '{S}';"},
+		{"4c the same with a line between", "create user a for the owner's use identified by 'x1y2z3w4';\ncreate user b identified by '{S}';"},
+		{"5 JSON string, an escaped identifier", `{"sql": "create user ` + bsq + `app` + bsq + ` identified by '{S}';"}`},
+		{"6 Python string, an escaped identifier", `cur.execute("alter role ` + bsq + `app` + bsq + ` password '{S}';")`},
+		{"7 shell string, an escaped identifier", `psql -c "alter role ` + bsq + `app` + bsq + ` with password '{S}';"`},
+		{"8 PostgreSQL literal that ends in a backslash", "create role app login password '{S}" + "\x5c" + "'; select 1;"},
+		{"9 a stray double quote", "create user bob \"identified by '{S}';"},
+		{"10 a stray back quote", "create user bob `x identified by '{S}';"},
+		{"11 two dollar signs", "create user bob with cost $$ identified by '{S}';"},
+		{"12 control: balanced quotes", "create user 'bob'@'%' identified by '{S}';"},
+		{"13 control: closing quote follows (psql -c)", `psql -c "alter user app password '{S}'"`},
+		{"14 control: SHOUTED", "CREATE USER bob WITH the manager's rights IDENTIFIED BY '{S}';"},
+		{"15 control: no ';' at all (documented N1)", "create user bob identified by '{S}' and restart."},
+	}
+	runCases(t, "TH-01 rows", rows, "third/th01", 12)
+}

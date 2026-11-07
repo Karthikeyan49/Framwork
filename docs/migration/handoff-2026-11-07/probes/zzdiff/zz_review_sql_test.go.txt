@@ -1,0 +1,179 @@
+package zzdiff
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+// SQL statement scan: random combinations of verb, case, name, extra words, clause, literal form, ending and wrapper (my own dimensions), each with eight secret shapes.
+
+type sqlDims struct {
+	verb, headCase, clauseCase, name, extra, clause, lit, ending, wrapper string
+}
+
+var sqlVerbs = []string{
+	"CREATE USER", "CREATE ROLE", "ALTER USER", "ALTER ROLE", "CREATE GROUP", "CREATE LOGIN", "CREATE OR REPLACE USER",
+	"GRANT ALL ON db.* TO", "GRANT SELECT ON orders TO",
+}
+var sqlNames = []string{"app", "'app'@'%'", `"app user"`, "app_01", "reporting_ro"}
+var sqlExtras = []string{"", " WITH LOGIN", " WITH CONNECTION LIMIT 5", " IN ROLE readers", " VALID UNTIL 'infinity'", " REQUIRE SSL",
+	" COMMENT 'it''s fine'", " for the manager's team", " (the team's account)", " /* it's */", " -- the team's account\n", " with the owner's rights"}
+var sqlClauses = []string{"IDENTIFIED BY", "IDENTIFIED WITH mysql_native_password BY", "PASSWORD", "WITH PASSWORD", "WITH LOGIN PASSWORD", "ENCRYPTED PASSWORD"}
+var sqlLits = []string{"'S'", `"S"`, "bare", "E'S'", "$$S$$", `'x\'S'`, `'S\'`}
+var sqlEndings = []string{"", ";", " ;", ".", ". Then restart the service.", " and then restart.", "\nSELECT 1", "\n",
+	", 'b'@'%' IDENTIFIED BY 'x1y2z3';", ";\nGRANT SELECT ON t TO app;", " -- initial password", ")"}
+var sqlWrappers = []string{"", "Run this on the database: ", `psql -c "`, `mysql -e "`, `{"sql": "`, "`", "```sql\n", `cur.execute("`, "sql: ", "- ", "| "}
+
+func wrapEnd(w string) string {
+	switch w {
+	case `psql -c "`, `mysql -e "`:
+		return `"`
+	case `{"sql": "`:
+		return `"}`
+	case "`":
+		return "`"
+	case "```sql\n":
+		return "\n```"
+	case `cur.execute("`:
+		return `")`
+	case "| ":
+		return " |"
+	}
+	return ""
+}
+
+func caseOf(s, mode string) string {
+	switch mode {
+	case "upper":
+		return strings.ToUpper(s)
+	case "lower":
+		return strings.ToLower(s)
+	}
+	words := strings.Fields(s)
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + strings.ToLower(w[1:])
+	}
+	return strings.Join(words, " ")
+}
+
+func (d sqlDims) build(secret string) (text, rest string, escapedQuotes bool) {
+	lit := ""
+	switch d.lit {
+	case "bare":
+		lit = secret
+	case `'x\'S'`:
+		lit = `'x\'` + secret + `'`
+	case `'S\'`:
+		lit = `'` + secret + `\'`
+	default:
+		lit = strings.ReplaceAll(d.lit, "S", secret)
+	}
+	stmt := caseOf(d.verb, d.headCase) + " " + d.name + caseOf(d.extra, d.clauseCase) + " " + caseOf(d.clause, d.clauseCase) + " "
+	inner := stmt + lit + d.ending
+	post := wrapEnd(d.wrapper)
+	switch d.wrapper {
+	case `{"sql": "`, `cur.execute("`, `psql -c "`, `mysql -e "`:
+		esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+		escapedQuotes = strings.Contains(stmt+lit, `"`)
+		inner = esc.Replace(stmt) + esc.Replace(lit+d.ending)
+	}
+	return d.wrapper + inner + post, d.ending + post, escapedQuotes
+}
+
+// classOf says what follows the literal, by reading the final text (an independent reading of the claims of ADR104 item 16 a).
+func afterClass(rest string) string {
+	t := strings.TrimLeft(rest, " \t")
+	switch {
+	case strings.TrimSpace(rest) == "":
+		return "ends the text"
+	case strings.HasPrefix(t, ";"):
+		return "semicolon next"
+	case t != "" && strings.IndexByte("\"'`", t[0]) >= 0:
+		return "closing quote next"
+	case strings.Contains(rest, ";"):
+		return "semicolon later"
+	}
+	return "other (full stop, word, line)"
+}
+
+func (d sqlDims) key(secret, rest string, escapedQuotes bool) string {
+	shout := d.headCase == "upper" && d.clauseCase == "upper"
+	return strings.Join([]string{"lit=" + d.lit, "after=" + afterClass(rest), b2s(shout, "SHOUTED", "not-shouted"), b2s(hasDigitOrSymbol(secret), "digit/symbol", "no digit/symbol"),
+		b2s(strings.Contains(d.clause, "IDENTIFIED"), "identified-by", "password-clause"), b2s(escapedQuotes, "escaped dquotes before the clause", "no escaped dquotes")}, " | ")
+}
+
+func b2s(b bool, t, f string) string {
+	if b {
+		return t
+	}
+	return f
+}
+
+func TestZZSQLDifferential(t *testing.T) {
+	r := rngOf("third/sql/dims")
+	sr := rngOf("third/sql/secrets")
+	combos := 60000
+	if v := os.Getenv("ZZ_COMBOS"); v != "" {
+		fmt.Sscan(v, &combos)
+	}
+	extras := sqlExtras
+	if os.Getenv("ZZ_EXTRAS") == "balanced" {
+		extras = []string{"", " WITH LOGIN", " WITH CONNECTION LIMIT 5", " IN ROLE readers", " VALID UNTIL 'infinity'", " REQUIRE SSL", " COMMENT 'it''s fine'"}
+	}
+	tl := newTally("sql statements")
+	named, unnamed := newTally("sql: regressions that item 16 a names"), newTally("sql: regressions that it does not name")
+	seen := 0
+	for i := 0; i < combos; i++ {
+		d := sqlDims{
+			verb: sqlVerbs[r.Intn(len(sqlVerbs))], headCase: []string{"upper", "lower", "title"}[r.Intn(3)], clauseCase: []string{"upper", "lower", "title"}[r.Intn(3)],
+			name: sqlNames[r.Intn(len(sqlNames))], extra: extras[r.Intn(len(extras))], clause: sqlClauses[r.Intn(len(sqlClauses))],
+			lit: sqlLits[r.Intn(len(sqlLits))], ending: sqlEndings[r.Intn(len(sqlEndings))], wrapper: sqlWrappers[r.Intn(len(sqlWrappers))],
+		}
+		if strings.HasPrefix(d.verb, "GRANT") {
+			d.clause = "IDENTIFIED BY"
+		}
+		if d.lit == "bare" && !strings.Contains(d.clause, "IDENTIFIED") {
+			continue // the PASSWORD clause takes a literal
+		}
+		for _, shape := range shapeNames {
+			secret := secretOf(sr, shape, []int{8, 12, 20}[sr.Intn(3)])
+			text, rest, eq := d.build(secret)
+			key := d.key(secret, rest, eq)
+			tl.add(key, text, secret)
+			seen++
+			o, _ := oldR(text)
+			h, _ := newR(text)
+			if !leaks(o, secret) && leaks(h, secret) {
+				quoted := d.lit != "bare"
+				ac := afterClass(rest)
+				shout := d.headCase == "upper" && d.clauseCase == "upper"
+				isNamed := quoted && !hasDigitOrSymbol(secret) && !shout && ac == "other (full stop, word, line)" ||
+					!quoted && !hasDigitOrSymbol(secret) && bareTokenEndsInQuote(text, secret) // the bare word whose token an embedded command closes
+				if isNamed {
+					named.add(key, text, secret)
+				} else {
+					unnamed.add(key+" | extra="+strings.TrimSpace(d.extra), text, secret)
+				}
+			}
+		}
+	}
+	tl.report(t.Logf, 100000)
+	named.report(t.Logf, 100000)
+	unnamed.report(t.Logf, 100000)
+	t.Logf("texts run: %d", seen)
+}
+
+// bareTokenEndsInQuote: the blank-delimited token that holds the secret has a quote after it.
+func bareTokenEndsInQuote(text, secret string) bool {
+	i := strings.Index(text, secret)
+	if i < 0 {
+		return false
+	}
+	end := i + len(secret)
+	for end < len(text) && !strings.ContainsRune(" \t\r\n;", rune(text[end])) {
+		end++
+	}
+	return strings.ContainsAny(text[i+len(secret):end], "\"'")
+}

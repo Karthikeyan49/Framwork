@@ -1,0 +1,84 @@
+package zzdiff
+
+import "testing"
+
+// The 43 sentences that the second review lists as destroyed by 11a4ee4 and kept by 0155f7b (appendix of its report), and its format sentences.
+var review43 = []string{
+	"Show the machine host.internal password rotation date on the asset page.",
+	"Each machine web01.corp.example.com password rotates every 30 days.",
+	"Alert when the machine db01.example.com password expires.",
+	"Create user roles with password 'hint' column.",
+	"Default login admin password rotation is monthly.",
+	"Default login admin password reset after first use.",
+	"Requirements:\nDefault login user password reset after first use.",
+	"Create login form password \"hint\" text under the field.",
+	"Create login page with password 'forgot' link at the bottom.",
+	"Create login page with password \"reveal\" toggle.",
+	"Create user form with password 'confirm' field.",
+	"Create user account with password \"reset\" button for admins.",
+	"Create login screen with password \"show/hide\" icon.",
+	"Alter user profile with password 'rules' page.",
+	"Alter role page with password \"policy\" tab.",
+	"Create group chat with password 'optional' setting.",
+	"Create role form password \"strength\" indicator.",
+	"Create user records identified by 4471 and name.",
+	"Create user accounts identified by 'email'.",
+	"Create user profiles identified by 'username' and tenant.",
+	"Grant the editor role on the blog to authors identified by 'email'.",
+	"Grant discounts on orders to customers identified by 'loyalty id'.",
+	"Default login user password policy: 12 characters minimum.",
+	"Default login admin password expires after 90 days.",
+	"Default login guest password optional.",
+	"default login admin password reset",
+	"Show the machine api.example.com login bob password rotation date.",
+	"The machine srv.local password policy says 14 characters.",
+	"Add machine host.example.com password reset to the runbook.",
+	"Each machine inventory.local password expiry is shown in red.",
+	"Call the API with curl -u username:password for testing.",
+	"Document curl --user USER:PASSWORD usage for the integration.",
+	"The mysql -u app -pretty output format is not needed.",
+	"Use mongo -pretty to print the documents.",
+	"Run mongosh -pretty if you want formatted output.",
+	"docker login -password-stdin is not supported, use --password-stdin.",
+	"Show how the sshpass -p option works in the training deck.",
+	"The wget --password option is deprecated here.",
+	"if password == \"admin\" then show a warning banner.",
+	"Warn when token == \"expired\" in the response.",
+	"Reject orders where credentials == \"missing\".",
+	"Set password := \"required\" for new users.",
+	"The password => \"hidden\" mapping in the form.",
+}
+
+var reviewFormats = []string{
+	"The token is x509-style.", "The password is 8-or-more characters.", "The code is 1-time.", "The token is oauth2-bearer style.", "The token is ed25519-signed.",
+	"The token is HMAC-SHA256 signed.", "The credentials are HMAC-SHA256 signed.", "The token is TLS1.3-protected.", "The token is v4.public.",
+}
+
+func TestZZClaim43(t *testing.T) {
+	kept, destroyed, oldKept := 0, 0, 0
+	for i, s := range review43 {
+		o, _ := oldR(s)
+		h, _ := newR(s)
+		if h == s {
+			kept++
+		} else {
+			destroyed++
+			t.Logf("  destroyed by HEAD (#%d): %q", i+1, s)
+		}
+		if o == s {
+			oldKept++
+		}
+	}
+	t.Logf("of %d sentences of the review: HEAD keeps %d and destroys %d; f33a0b5 kept %d", len(review43), kept, destroyed, oldKept)
+	kept = 0
+	for _, s := range reviewFormats {
+		h, _ := newR(s)
+		o, _ := oldR(s)
+		if h == s {
+			kept++
+		} else {
+			t.Logf("  format sentence destroyed by HEAD: %q (f33a0b5 kept it: %v)", s, o == s)
+		}
+	}
+	t.Logf("format sentences tried: %d, kept by HEAD %d", len(reviewFormats), kept)
+}

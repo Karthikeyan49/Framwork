@@ -1,0 +1,195 @@
+package zzdiff
+
+// Recheck: three-way case runner (A = f33a0b5, B = 05575d4, C = abd00d3). {S}, {T} and {U} are generated at run time.
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+type c3 struct{ name, text string }
+
+func lc(b bool) string {
+	if b {
+		return "L"
+	}
+	return "."
+}
+
+// runCases3 prints, per case and per shape of {S}, three letters for A B C: "." the generated value is gone, "L" it leaks. {T} (alnum) and {U} (letters) are fixed shapes.
+func runCases3(t *testing.T, title string, cases []c3, label string, n int, shapes []string, showOut bool) {
+	t.Helper()
+	t.Logf("== %s  (cell = A B C = f33a0b5 05575d4 abd00d3; '.' redacted, 'L' leaks)", title)
+	if shapes == nil {
+		shapes = shapeNames
+	}
+	for _, c := range cases {
+		sr := rngOf(label + "/" + c.name)
+		var cells []string
+		var lastOut string
+		for _, shape := range shapes {
+			s := secretOf(sr, shape, n)
+			tt := secretOf(sr, "alnum", n)
+			u := secretOf(sr, "letters", n)
+			hh := "*" + strings.ToUpper(string(fill(sr, 40, hexSet)))
+			text := strings.NewReplacer("{S}", s, "{T}", tt, "{U}", u, "{H}", hh).Replace(c.text)
+			oa, _ := redA(text)
+			ob, _ := redB(text)
+			oc, _ := redC(text)
+			cell := lc(leaks(oa, s)) + lc(leaks(ob, s)) + lc(leaks(oc, s))
+			if strings.Contains(c.text, "{T}") {
+				cell += "|T=" + lc(leaks(oa, tt)) + lc(leaks(ob, tt)) + lc(leaks(oc, tt))
+			}
+			if strings.Contains(c.text, "{U}") {
+				cell += "|U=" + lc(leaks(oa, u)) + lc(leaks(ob, u)) + lc(leaks(oc, u))
+			}
+			if strings.Contains(c.text, "{H}") {
+				cell += "|H=" + lc(leaks(oa, hh)) + lc(leaks(ob, hh)) + lc(leaks(oc, hh))
+			}
+			cells = append(cells, fmt.Sprintf("%s=%s", shape, cell))
+			lastOut = strings.NewReplacer(s, "<S>", tt, "<T>", u, "<U>", hh, "<H>").Replace(oc)
+		}
+		t.Logf("%-52s %s", c.name, strings.Join(cells, " "))
+		if showOut {
+			t.Logf("      C output (last shape): %q", lastOut)
+		}
+	}
+}
+
+func TestRCMonotoneRepro(t *testing.T) {
+	runCases3(t, "monotone violation: IDENTIFIED BY literal that ends in a backslash swallows the start of a later PASSWORD literal", []c3{
+		{"m1 (generated example, reduced)", "grant select on orders to o'brien identified by '{U}\\' login password '{T}' valid until 'infinity';"},
+		{"m2 no apostrophe: the ';' is not hidden by it", "create user a identified by '{U}\\' password '{T}';"},
+		{"m3 create user, an apostrophe before", "create user bob with the manager's rights identified by '{U}\\' password '{T}';"},
+		{"m4 only the ident literal ends in a backslash", "create user bob with the manager's rights identified by '{U}\\' login password '{T}' valid until 'infinity';"},
+		{"m5 no ';' at all", "create user bob identified by '{U}\\' password '{T}' and restart"},
+		{"m6 control: no backslash", "create user bob with the manager's rights identified by '{U}' login password '{T}' valid until 'infinity';"},
+		{"m7 SHOUTED", "CREATE USER bob IDENTIFIED BY '{U}\\' PASSWORD '{T}';"},
+		{"m8 E-string, backslash escaped quote in the first", "create role a with login password '{U}\\' password '{T}';"},
+	}, "rc/mono", 12, []string{"letters", "alnum", "symbol"}, true)
+}
+
+func envStr(name string) string { return os.Getenv(name) }
+
+// TestRCPasswordGrid: PASSWORD literal of letters, with what follows it, in the contexts that hide the ';' (a quoted identifier inside a string that holds the statement, an apostrophe).
+// A = f33a0b5, B = 05575d4, C = abd00d3; cell = A B C for {S} of 8 shapes is summarised as the shapes for which A redacts and C leaks.
+func TestRCPasswordGrid(t *testing.T) {
+	type wrap struct{ name, open, close string; esc func(string) string }
+	dq := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+	id := func(s string) string { return s }
+	wraps := []wrap{{"none", "", "", id}, {"psql -c \"...\"", `psql -c "`, `"`, dq}, {"json", `{"sql": "`, `"}`, dq}, {"python", `cur.execute("`, `")`, dq}}
+	names := []kv{{"app", "app"}, {`"app"`, `"app"`}, {"o'brien", "o'brien"}}
+	afters := []kv{{"; (last)", ";"}, {"valid until;", " valid until 'infinity';"}, {"connection limit;", " connection limit 5;"}, {"nosuperuser;", " nosuperuser;"}, {"in role;", " in role readers;"}, {"(nothing)", ""}, {"valid until (nothing)", " valid until 'infinity'"}, {"-- comment;", " -- rotate the app's key;"}}
+	shapes := []string{"letters", "lower", "upper", "wordword", "punct"}
+	t.Logf("PASSWORD literal of letters/lower/upper/two-words/punct (12 chars): count of the 5 shapes redacted by A=f33a0b5 | B=05575d4 | C=abd00d3 ('5' all redacted, '0' none)")
+	for _, w := range wraps {
+		for _, nm := range names {
+			var cells []string
+			for _, af := range afters {
+				var ra, rb, rc int
+				for _, sh := range shapes {
+					sr := rngOf("recheck/grid/" + w.name + nm.k + af.k + sh)
+					s := secretOf(sr, sh, 12)
+					body := "alter role " + nm.v + " with password '" + s + "'" + af.v
+					text := w.open + w.esc(body) + w.close
+					oa, _ := redA(text)
+					ob, _ := redB(text)
+					oc, _ := redC(text)
+					ra += b2i(!leaks(oa, s))
+					rb += b2i(!leaks(ob, s))
+					rc += b2i(!leaks(oc, s))
+				}
+				mark := ""
+				if ra > rc {
+					mark = "*"
+				}
+				cells = append(cells, fmt.Sprintf("%s:%d|%d|%d%s", af.k, ra, rb, rc, mark))
+			}
+			t.Logf("%-16s %-8s %s", w.name, nm.k, strings.Join(cells, "  "))
+		}
+	}
+}
+
+func TestRCTH01Rows(t *testing.T) {
+	bs := "\\"
+	runCases3(t, "TH-01 rows 1-15 (review) with 8 shapes of {S} (12 chars)", []c3{
+		{"1  possessive between head and clause", "create user bob with the manager's rights identified by '{S}';"},
+		{"2  apostrophe in a comment line", "create user bob -- the team's account\nidentified by '{S}';"},
+		{"3  possessive in the prose before", "Create user accounts for the manager's team. Then run: create user bob identified by '{S}';"},
+		{"4  second statement after a possessive", "create user a identified by '{T}'; create user b for the owner's use identified by '{S}';"},
+		{"4b clean second statement after a possessive", "create user a for the owner's use identified by '{T}'; create user b identified by '{S}';"},
+		{"4c the same, a newline between", "create user a for the owner's use identified by '{T}';\ncreate user b identified by '{S}';"},
+		{"5  JSON, escaped identifier", `{"sql": "create user ` + bs + `"app` + bs + `" identified by '{S}';"}`},
+		{"6  Python, PASSWORD", `cur.execute("alter role ` + bs + `"app` + bs + `" password '{S}';")`},
+		{"7  shell, PASSWORD", `psql -c "alter role ` + bs + `"app` + bs + `" with password '{S}';"`},
+		{"8  literal ends in a backslash", "create role app login password '{S}" + bs + "'; select 1;"},
+		{"9  stray double quote", `create user bob "identified by '{S}';`},
+		{"10 stray back quote", "create user bob `x identified by '{S}';"},
+		{"11 two dollar signs", "create user bob with cost $$ identified by '{S}';"},
+		{"12 control: balanced quotes", "create user 'bob'@'%' identified by '{S}';"},
+		{"13 control: psql -c with closing quote", `psql -c "alter user app password '{S}'"`},
+		{"14 control: row 1 in capitals", "CREATE USER BOB WITH THE MANAGER'S RIGHTS IDENTIFIED BY '{S}';"},
+		{"15 no ';' (documented class)", "create user bob identified by '{S}' and restart."},
+	}, "rc/th01", 12, nil, false)
+	runCases3(t, "integrator neighbours H1 (TH-09) and S", []c3{
+		{"H1a prose 'grant', shouted statement, no ';'", "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1b prose 'create user', shouted", "We create user accounts nightly. Run CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1c prose 'alter role', shouted PASSWORD", "Alter role names are shown on the page. ALTER ROLE app WITH PASSWORD '{S}'."},
+		{"H1d control: no prose head", "Run CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1e control: a ';' between", "Please grant access to the team; run: CREATE USER bob IDENTIFIED BY '{S}' and tell me."},
+		{"H1f control: shouted, ';' at the end", "Please grant access to the team, then run: CREATE USER bob IDENTIFIED BY '{S}';"},
+		{"H1g lower case after a prose head (documented)", "please grant access to the team, then run: create user bob identified by '{S}' and tell me."},
+		{"H1h two shouted statements after a prose head", "Please grant access, then run: CREATE USER a IDENTIFIED BY '{T}' and CREATE USER b IDENTIFIED BY '{S}' and tell me."},
+		{"S1 possessive, options after PASSWORD, ';' later", "create role bob with the manager's rights login password '{S}' connection limit 5;"},
+		{"S2 possessive, second user after the clause", "create user a for the owner's use identified by '{S}', 'b'@'%' identified by 'x1y2z3w4';"},
+		{"S3 possessive, ';' in the next sentence only", "create user bob with the manager's rights identified by '{S}'. Then restart; done."},
+		{"S5 possessive, ';' on its own line", "create user bob with the manager's rights identified by '{S}'\n;"},
+		{"S6 control, no stray quote, options after, ';' later", "create role bob with the team rights login password '{S}' connection limit 5;"},
+		{"b1 residual (b) user o'brien, VALID UNTIL after", "create user o'brien with password '{S}' valid until 'infinity';"},
+		{"b2 residual (b) role o'brien, CONNECTION LIMIT after", "create role o'brien login password '{S}' connection limit 5;"},
+		{"b3 o'brien, PASSWORD last, ';' next", "create role o'brien login password '{S}';"},
+		{"b4 o'brien, IDENTIFIED BY, password expire after", "create user o'brien identified by '{S}' password expire;"},
+	}, "rc/neigh", 12, nil, false)
+	runCases3(t, "the bare word (letters) and the ';' evidence", []c3{
+		{"w1 mysql -e \"...\" (named class)", `mysql -e "CREATE USER app IDENTIFIED BY {S}"`},
+		{"w2 the same, '; echo done' after the closing quote", `mysql -e "CREATE USER app IDENTIFIED BY {S}"; echo done`},
+		{"w3 possessive, bare word then ';'", "create user bob with the manager's rights identified by {S};"},
+		{"w4 Oracle: bare word then ';'", "create user bob identified by {S};"},
+		{"w5 two -c strings", `psql -c "create user bob identified by {S}" -c "select 1;"`},
+		{"w6 bare, then a quoted word, then ';' (hidden)", `create user bob with the manager's rights identified by {S} "x"; done`},
+		{"w7 bare word and a closing quote, then a quote", `mysql -e "CREATE USER app IDENTIFIED BY {S}" "select 1;"`},
+		{"w8 bare then closing quote, hidden ';' later", `create user x with the owner's use identified by {S}' ;`},
+	}, "rc/bare", 12, []string{"letters", "lower", "upper", "wordword", "alnum", "symbol"}, true)
+}
+
+func TestRCHashForm(t *testing.T) {
+	runCases3(t, "MySQL IDENTIFIED BY PASSWORD '<hash>' ({H}: a 40-hex hash with a leading symbol; the cell H= is A B C)", []c3{
+		{"h1 grant, balanced quotes, ';' visible", "grant all on db.* to 'app'@'%' identified by password '{H}';"},
+		{"h2 grant, balanced quotes, no ';'", "grant all on db.* to 'app'@'%' identified by password '{H}'"},
+		{"h3 possessive before the clause, ';' hidden", "create user x with the manager's rights identified by password '{H}';"},
+		{"h4 comment with an apostrophe before the clause", "create user x -- the team's account\n identified by password '{H}';"},
+		{"h5 JSON, escaped identifier quotes", `{"sql": "grant all on db.* to \"app\"@\"%\" identified by password '{H}';"}`},
+		{"h6 shell string, escaped identifier quotes", `mysql -e "create user \"app\" identified by password '{H}';"`},
+		{"h7 create user, plain, ';' visible", "create user x identified by password '{H}';"},
+		{"h8 PASSWORD only (PostgreSQL style), possessive", "create user x with the manager's rights password '{H}';"},
+		{"h9 hash in double quotes after IDENTIFIED BY PASSWORD", `create user x with the manager's rights identified by password "{H}";`},
+	}, "rc/hash", 12, []string{"letters"}, true)
+}
+
+func TestRCOverlap(t *testing.T) {
+	runCases3(t, "overlapping edits: an IDENTIFIED BY clause that is credited and runs over the start of a PASSWORD clause", []c3{
+		{"o1 IDENTIFIED BY PASSWORD 'x' (bare word password), hidden ';'", "create user x with the manager's rights identified by password '{S}';"},
+		{"o2 the same, ';' visible (balanced quotes)", "create user x identified by password '{S}';"},
+		{"o3 the same, no ';'", "create user x identified by password '{S}'"},
+		{"o4 double-quoted ident literal ends in a backslash", "create user a identified by \"{U}\\\" password \"{T}\";"},
+		{"o5 ident literal ends in a backslash, PASSWORD literal, visible ';' impossible", "create user a identified by '{U}\\' password '{T}';"},
+		{"o6 shouted: the same overlap already in 05575d4", "CREATE USER a IDENTIFIED BY '{U}\\' PASSWORD '{T}';"},
+		{"o7 mixed: ident credited by a later ';' in a comment", "create user a identified by '{U}\\' -- the team's\\n password '{T}';"},
+	}, "rc/overlap", 12, []string{"alnum", "symbol", "letters"}, true)
+	runCases3(t, "an ordinary IDENTIFIED BY / PASSWORD with an escaped quote (MySQL) is one clause", []c3{
+		{"e1 MySQL escaped quote inside the literal", `create user a identified by 'it\'s {S}' password expire;`},
+		{"e2 two users, the first has an escaped quote", `create user a identified by 'it\'s {U}', b identified by '{T}';`},
+	}, "rc/escape", 12, []string{"alnum", "letters"}, true)
+}

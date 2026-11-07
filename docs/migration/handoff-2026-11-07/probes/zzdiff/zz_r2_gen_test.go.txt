@@ -1,0 +1,596 @@
+package zzdiff
+
+// R2 generator (agent R2): SQL statements around generated secrets. Several statements in one text, noise (stray quotes, backslashes, semicolons) inserted between the parts,
+// every kind of literal, GRANT targets, CREATE OR REPLACE, case mixtures, bulk users, comments. Every secret-shaped value is generated at run time from a label by a seeded
+// generator. A = f33a0b5, B = 05575d4, C = 45edf24 (zzhead), F = abd00d3 (zzfirst, optional).
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzfirst"
+)
+
+func redF(s string) (string, int) { return zzfirst.Redact(s) }
+
+func envStrDef(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// r2NoBS (R2_NOBS=1) removes every backslash from what the generator picks: literal forms, names, pieces, separators, noise and the escaping wrappers.
+var r2NoBS bool
+
+func r2PickStr(r *rand.Rand, list []string) string {
+	for {
+		x := list[r.Intn(len(list))]
+		if !r2NoBS || !strings.Contains(x, "\\") {
+			return x
+		}
+	}
+}
+
+func r2PickKV(r *rand.Rand, list []kv) kv {
+	for {
+		x := list[r.Intn(len(list))]
+		if !r2NoBS || !strings.Contains(x.v, "\\") {
+			return x
+		}
+	}
+}
+
+type r2Seg struct {
+	s    string
+	kind byte // 'k' structure (keywords, quotes), 'p' prose or filler, 's' a secret, 'n' noise
+	glue bool // no noise may be inserted before this segment
+}
+
+type r2Secret struct {
+	val, shape, clause, lit string
+	stmt                    int
+}
+
+type r2Stmt struct {
+	head, name, between, after, kind, cc, hc string
+}
+
+type r2Text struct {
+	segs    []r2Seg
+	text    string
+	secrets []r2Secret
+	stmts   []r2Stmt
+	wrapper string
+	pre     string
+	noise   []string
+}
+
+var r2Heads = []string{"create user", "create user", "create role", "create group", "create login", "alter user", "alter role", "alter group", "alter login",
+	"create or replace user", "create  user", "create\nuser", "grant all on db.* to", "grant select on orders to", "grant usage on schema s to"}
+
+var r2Names = []kv{{"none", ""}, {"plain", "bob"}, {"plain", "bob"}, {"mysql", "'bob'@'%'"}, {"dq", `"app"`}, {"apos", "o'brien"}, {"bt", "`app`"}, {"under", "app_01"}, {"bulk", "a, b, c"}, {"at", "bob@host"}, {"escdq", `\"app\"`}}
+
+var r2Between = []kv{
+	{"none", ""}, {"none", ""}, {"none", ""}, {"login", " with login"}, {"poss", " with the manager's rights"}, {"poss2", " for the owner's use"}, {"comment-nl", " -- the team's account\n  "},
+	{"comment-blk", " /* it's fine */"}, {"paren", " (the team's account)"}, {"stray-dq", ` "`}, {"stray-bt", " `"}, {"dollar", " with cost $$"}, {"stray-sq", " 'x"},
+	{"limit", " with connection limit 5"}, {"inrole", " in role readers"}, {"valid", " valid until 'infinity'"}, {"comment-sq", " comment 'it''s fine'"}, {"require", " require ssl"},
+	{"grant-word", " (please grant access)"}, {"head-word", " (create user accounts nightly)"}, {"semi-before-lit", " comment 'a;b'"}, {"alter-word", " and alter role names"},
+	{"semi-comment", " -- note; more\n"}, {"orrep-word", " (or create or replace user x)"}, {"odd-bs", " comment 'a\\' "}, {"even-bs", " comment 'a\\\\' "},
+	{"filler120", strings.Repeat(" opt", 120)}, {"filler220", strings.Repeat(" opt", 220)}, {"filler260", strings.Repeat(" opt", 260)}, {"poss-filler", " with the manager's rights" + strings.Repeat(" opt", 200)},
+	{"login-poss", " with login the owner's"}, {"nosuper", " nosuperuser createdb"},
+}
+
+var r2Ident = []string{"identified by", "identified by", "identified by", "identified with mysql_native_password by", "identified  by", "identified\nby"}
+var r2Pw = []string{"password", "password", "with password", "login password", "encrypted password", "with login password", "with encrypted password", "unencrypted password"}
+
+var r2IdentLits = []string{"single", "single", "single", "double", "bare", "bslash", "bslash2", "esc", "dollar"}
+var r2PwLits = []string{"single", "single", "single", "double", "dollar", "estr", "bslash", "bslash2", "esc"}
+
+var r2After = []kv{
+	{"end", ""}, {"end", ""}, {"semi", ";"}, {"semi", ";"}, {"semi", ";"}, {"semi-sp", " ;"}, {"semi-nl", "\n;"}, {"semi-nl2", ";\nselect 1;"}, {"semis", ";;"}, {"opt-valid-semi", " valid until 'infinity';"},
+	{"opt-limit-semi", " connection limit 5;"}, {"opt-expire-semi", " password expire;"}, {"opt-valid", " valid until 'infinity'"}, {"second-user", ", 'b'@'%' identified by '{T}';"},
+	{"second-user-nosemi", ", 'b'@'%' identified by '{T}'"}, {"second-user-bs", ", 'b'@'%' identified by '{T}\\';"}, {"fullstop", "."}, {"sentence", ". Then restart the service."},
+	{"sentence-semi", ". Then restart; done."}, {"word", " and then restart."}, {"line", "\nselect 1"}, {"comment", " -- initial password"}, {"paren", ")"},
+	{"more-nosemi", " and create user z identified by '{T}' too"}, {"semi-comment", "; -- it's done"}, {"apos-after-semi", " and the owner's note;"}, {"dq-after-semi", ` "x";`},
+	{"semi-in-literal", " comment 'a;b1'"}, {"head-after", " and then grant read access to the team."}, {"apos-after", " and the owner's note."},
+	{"second-pw", " login password '{T}' valid until 'infinity';"}, {"second-pw-bare", " password '{T}';"}, {"orrep-after", " create or replace user q;"}, {"head-after-semi", " create user q;"},
+	{"quote-semi", "' ;"}, {"dquote-semi", "\" ;"}, {"semi-quote", ";'"}, {"cr-semi", "\r\n;"}, {"far-semi", strings.Repeat(" opt", 260) + ";"}, {"far-semi2", strings.Repeat(" opt", 300) + ";"},
+}
+
+var r2Seps = []string{" and ", "\n", ";\n", ". ", " ; ", " then ", "\n\n", ", ", "; ", " then grant access and ", ". Alter role names are listed; ", " and create group chats; ", " -- the team's\n",
+	" it's ", " ' ", " \" ", " `", " \\' ", "\n-- the owner's\n", " $$ ", " 'a;b' ", ";'", "';", "; it's "}
+
+var r2Noise = []string{"'", "'", "\"", "`", "\\", ";", "$$", " '", "' ", "\\'", "\\\"", " -- it's\n", "/* ' */", "''", ";;", "\n", " "}
+
+func (t *r2Text) glueSegs(segs []r2Seg) { t.segs = append(t.segs, segs...) }
+
+// r2Lit returns the opening and the closing text around a secret for a literal form, and whether it is quoted.
+func r2Lit(form string) (open, close string) {
+	switch form {
+	case "single":
+		return "'", "'"
+	case "double":
+		return `"`, `"`
+	case "dollar":
+		return "$$", "$$"
+	case "bare":
+		return "", ""
+	case "estr":
+		return "E'", "'"
+	case "bslash":
+		return "'", `\'`
+	case "bslash2":
+		return "'", `\\'`
+	case "esc":
+		return `'x\'`, "'"
+	}
+	panic(form)
+}
+
+func r2Clause(r *rand.Rand, kind string, cc int, lit, val string) []r2Seg {
+	kw := ""
+	if kind == "ident" {
+		kw = r2Ident[r.Intn(len(r2Ident))]
+	} else {
+		kw = r2Pw[r.Intn(len(r2Pw))]
+	}
+	open, close := r2Lit(lit)
+	segs := []r2Seg{{rcCase(kw, cc), 'k', false}, {" ", 'k', true}}
+	if open != "" {
+		segs = append(segs, r2Seg{open, 'k', true})
+	}
+	segs = append(segs, r2Seg{val, 's', true})
+	if close != "" {
+		segs = append(segs, r2Seg{close, 'k', true})
+	}
+	return segs
+}
+
+var r2LetterShapes = []string{"letters", "lower", "upper", "wordword", "punct"}
+var r2AllShapes = []string{"alnum", "digits", "symbol"}
+
+func r2Shape(r *rand.Rand) string {
+	if r.Intn(100) < 80 {
+		return r2LetterShapes[r.Intn(len(r2LetterShapes))]
+	}
+	return r2AllShapes[r.Intn(len(r2AllShapes))]
+}
+
+func r2Make(r, sr *rand.Rand, noiseMax int) *r2Text {
+	t := &r2Text{}
+	nst := 1
+	switch p := r.Intn(100); {
+	case p >= 97:
+		nst = 5
+	case p >= 92:
+		nst = 4
+	case p >= 80:
+		nst = 3
+	case p >= 55:
+		nst = 2
+	}
+	for i := 0; i < nst; i++ {
+		if i > 0 {
+			t.segs = append(t.segs, r2Seg{r2PickStr(r, r2Seps), 'p', false})
+		}
+		headBase := r2Heads[r.Intn(len(r2Heads))]
+		isGrant := strings.HasPrefix(headBase, "grant")
+		hc, cc := r.Intn(5), r.Intn(5)
+		if r.Intn(100) < 55 { // most statements are written in one case
+			cc = hc
+		}
+		nm := r2PickKV(r, r2Names)
+		st := r2Stmt{head: headBase, name: nm.k, hc: strconv.Itoa(hc), cc: strconv.Itoa(cc)}
+		t.segs = append(t.segs, r2Seg{rcCase(headBase, hc), 'k', false}, r2Seg{" " + nm.v, 'p', false})
+		for k, nb := 0, r.Intn(3); k < nb; k++ {
+			bw := r2PickKV(r, r2Between)
+			st.between += bw.k + ","
+			t.segs = append(t.segs, r2Seg{rcCase(bw.v, cc), 'p', false})
+		}
+		t.segs = append(t.segs, r2Seg{" ", 'p', false})
+		kinds := []string{"pw"}
+		if isGrant || r.Intn(100) < 55 {
+			kinds = []string{"ident"}
+		}
+		if r.Intn(100) < 12 { // two clauses in one statement
+			if kinds[0] == "ident" {
+				kinds = append(kinds, "pw")
+			} else {
+				kinds = append([]string{"ident"}, kinds...)
+			}
+		}
+		for ci, kind := range kinds {
+			if ci > 0 {
+				t.segs = append(t.segs, r2Seg{[]string{" ", " login ", " -- the team's\n ", " /* ' */ "}[r.Intn(4)], 'p', false})
+			}
+			var lit string
+			if kind == "ident" {
+				lit = r2PickStr(r, r2IdentLits)
+			} else {
+				lit = r2PickStr(r, r2PwLits)
+			}
+			shape := r2Shape(sr)
+			val := secretOf(sr, shape, []int{8, 12, 20}[r.Intn(3)])
+			t.secrets = append(t.secrets, r2Secret{val: val, shape: shape, clause: kind, lit: lit, stmt: i})
+			t.segs = append(t.segs, r2Clause(r, kind, cc, lit, val)...)
+			st.kind += kind + ":" + lit + " "
+		}
+		af := r2PickKV(r, r2After)
+		after := af.v
+		if strings.Contains(after, "{T}") {
+			sh := r2Shape(sr)
+			t2 := secretOf(sr, sh, 12)
+			t.secrets = append(t.secrets, r2Secret{val: t2, shape: sh, clause: "second", lit: "single", stmt: i})
+			pre, post, _ := strings.Cut(after, "{T}")
+			t.segs = append(t.segs, r2Seg{pre, 'p', false}, r2Seg{t2, 's', true}, r2Seg{post, 'p', false})
+		} else {
+			t.segs = append(t.segs, r2Seg{after, 'p', false})
+		}
+		st.after = af.k
+		t.stmts = append(t.stmts, st)
+	}
+	// noise between the parts of the text, never between a clause's keyword and its secret
+	nn := 0
+	if noiseMax > 0 {
+		switch p := r.Intn(100); {
+		case p >= 95:
+			nn = noiseMax
+		case p >= 85:
+			nn = min(2, noiseMax)
+		case p >= 60:
+			nn = 1
+		}
+	}
+	for k := 0; k < nn; k++ {
+		nz := r2PickStr(r, r2Noise)
+		for tries := 0; tries < 20; tries++ {
+			i := r.Intn(len(t.segs) + 1)
+			if i < len(t.segs) && t.segs[i].glue {
+				continue
+			}
+			t.segs = append(t.segs[:i], append([]r2Seg{{nz, 'n', false}}, t.segs[i:]...)...)
+			t.noise = append(t.noise, nz)
+			break
+		}
+	}
+	var body strings.Builder
+	for _, s := range t.segs {
+		body.WriteString(s.s)
+	}
+	w := rcWrappers[r.Intn(len(rcWrappers))]
+	for r2NoBS && strings.Contains(w.name, "psql") || r2NoBS && strings.Contains(w.name, "mysql") || r2NoBS && strings.Contains(w.name, "json") || r2NoBS && w.name == "python" {
+		w = rcWrappers[r.Intn(len(rcWrappers))]
+	}
+	pre := rcPre[r.Intn(len(rcPre))]
+	post := rcPost[r.Intn(len(rcPost))]
+	t.wrapper, t.pre = w.name, pre
+	t.text = pre + w.open + w.esc(body.String()) + w.close + post
+	return t
+}
+
+// r2A33Head is the head regular expression of f33a0b5, written again here (not imported).
+var r2A33Head = regexp.MustCompile(`(?i)\b(?:(?:create|alter)\s+(?:user|role|group|login)\b|grant\b)`)
+
+// r2A33Window says whether the secret that begins at p (length l) lies in the statement that f33a0b5 read from its nearest head, which a ";" ends after the secret: the statement runs
+// from the end of the head to the first of the next head, 1,000 bytes after the head, and the first ";" after the head; it is ended by that ";" when there is one. why names the
+// reason when it is not.
+func r2A33Window(text string, p, l int) (bool, string) {
+	heads := r2A33Head.FindAllStringIndex(text, -1)
+	i := sort.Search(len(heads), func(i int) bool { return heads[i][1] > p }) - 1
+	if i < 0 {
+		return false, "no head before"
+	}
+	h := heads[i]
+	end := min(len(text), h[1]+1000)
+	if i+1 < len(heads) && heads[i+1][0] < end {
+		end = heads[i+1][0]
+	}
+	if p+l > end {
+		return false, "secret beyond the window"
+	}
+	j := strings.IndexByte(text[h[1]:end], ';')
+	if j < 0 {
+		return false, "no ; in the window"
+	}
+	if h[1]+j < p+l {
+		return false, "the ; comes before the end of the secret"
+	}
+	return true, ""
+}
+
+func r2Shrink(text string, pred func(string) bool) string {
+	cur := text
+	for changed := true; changed; {
+		changed = false
+		toks := strings.SplitAfter(cur, " ")
+		for size := len(toks) / 2; size >= 1; size /= 2 {
+			for i := 0; i+size <= len(toks); {
+				cand := strings.Join(toks[:i], "") + strings.Join(toks[i+size:], "")
+				if cand != cur && pred(cand) {
+					cur, changed = cand, true
+					toks = strings.SplitAfter(cur, " ")
+				} else {
+					i += size
+				}
+			}
+		}
+		for i := 0; i < len(cur); {
+			_, w := utf8.DecodeRuneInString(cur[i:])
+			cand := cur[:i] + cur[i+w:]
+			if pred(cand) {
+				cur, changed = cand, true
+			} else {
+				i += w
+			}
+		}
+	}
+	return cur
+}
+
+type r2Viol struct {
+	tx         *r2Text
+	sec        r2Secret
+	ctxB, ctxA string
+}
+
+func r2Mask(text string, t *r2Text) string {
+	for i, s := range t.secrets {
+		text = strings.ReplaceAll(text, s.val, fmt.Sprintf("<S%d>", i+1))
+	}
+	return text
+}
+
+// r2MaskFocal masks the focal secret as <S> and every other generated value as <T>.
+func r2MaskFocal(text string, t *r2Text, focal string) string {
+	for _, s := range t.secrets {
+		if s.val != focal {
+			text = strings.ReplaceAll(text, s.val, "<T>")
+		}
+	}
+	return strings.ReplaceAll(text, focal, "<S>")
+}
+
+// r2KeepContext reports that the text still has the secret with the same few bytes before and after it as the original (so that the shrinker keeps the literal form: a quoted literal
+// does not become a bare word followed by a quote).
+func r2KeepContext(s string, v r2Viol) bool {
+	p := strings.Index(s, v.sec.val)
+	if p < 0 {
+		return false
+	}
+	e := p + len(v.sec.val)
+	return strings.HasSuffix(s[:p], v.ctxB) && strings.HasPrefix(s[e:], v.ctxA)
+}
+
+func r2Ctx(text, val string) (string, string) {
+	p := strings.Index(text, val)
+	if p < 0 {
+		return "", ""
+	}
+	e := p + len(val)
+	return text[max(0, p-2):p], text[e:min(len(text), e+2)]
+}
+
+var r2OrReplace = regexp.MustCompile(`(?i)or\s+replace`)
+
+// r2Family classifies a minimal text: a backslash before a quote, an OR REPLACE head, or neither.
+func r2Family(min string) string {
+	bs := strings.Contains(min, "\\'") || strings.Contains(min, "\\\"")
+	or := r2OrReplace.MatchString(min)
+	switch {
+	case bs && or:
+		return "backslash+orreplace"
+	case bs:
+		return "backslash"
+	case or:
+		return "orreplace"
+	}
+	return "other"
+}
+
+// TestR2Gen: three (optionally four) redactors over generated SQL texts. Reports, per secret: monotone violations (B redacts, C leaks), the contract of the second form (A redacts, a ";" ends
+// the statement that A read, C leaks; bare words are the named exception and are counted apart), regressions against A that the contract does not cover, and the text-level properties.
+func TestR2Gen(t *testing.T) {
+	n := envInt("R2_N", 20000)
+	label := envStrDef("R2_LABEL", "r2/gen1")
+	noiseMax := envInt("R2_NOISE", 3)
+	showMax := envInt("R2_SHOW", 25)
+	shrinkMax := envInt("R2_SHRINK", 300)
+	withF := os.Getenv("R2_FIRST") != ""
+	r2NoBS = os.Getenv("R2_NOBS") != ""
+	r, sr := rngOf(label+"/dims"), rngOf(label+"/secrets")
+	var cells [8]int
+	var secrets, texts, panics, notFixed, nonDet, badUTF8, changedViol, countViol int
+	var contractN, contractLetters, contractBare, bothF, otherN int
+	var monoList, contractList []r2Viol
+	otherWhy := map[string]int{}
+	var examples []string
+	for i := 0; i < n; i++ {
+		tx := r2Make(r, sr, noiseMax)
+		texts++
+		var outA, outB, outC, outF string
+		var nB, nC int
+		ok := func() (ok bool) {
+			defer func() {
+				if e := recover(); e != nil {
+					panics++
+					if len(examples) < 10 {
+						examples = append(examples, fmt.Sprintf("PANIC %v on %q", e, r2Mask(tx.text, tx)))
+					}
+					ok = false
+				}
+			}()
+			outA, _ = redA(tx.text)
+			outB, nB = redB(tx.text)
+			outC, nC = redC(tx.text)
+			if withF {
+				outF, _ = redF(tx.text)
+			}
+			return true
+		}()
+		if !ok {
+			continue
+		}
+		if outB != tx.text && outC == tx.text {
+			changedViol++
+		}
+		if nC < nB {
+			countViol++
+		}
+		if again, m := redC(outC); again != outC || m != 0 {
+			notFixed++
+			if len(examples) < 10 {
+				examples = append(examples, fmt.Sprintf("NOT A FIXED POINT: %q", r2Mask(tx.text, tx)))
+			}
+		}
+		if o2, _ := redC(tx.text); o2 != outC {
+			nonDet++
+		}
+		if utf8.ValidString(tx.text) && !utf8.ValidString(outC) {
+			badUTF8++
+		}
+		for _, s := range tx.secrets {
+			secrets++
+			la, lb, lc := leaks(outA, s.val), leaks(outB, s.val), leaks(outC, s.val)
+			cells[b2i(la)<<2|b2i(lb)<<1|b2i(lc)]++
+			if withF && leaks(outF, s.val) && !lb {
+				bothF++ // B redacts, F leaks: the first form's violation
+			}
+			cb, ca := r2Ctx(tx.text, s.val)
+			v := r2Viol{tx: tx, sec: s, ctxB: cb, ctxA: ca}
+			if !lb && lc {
+				monoList = append(monoList, v)
+			}
+			if !la && lc {
+				p := strings.Index(tx.text, s.val)
+				inWin, why := r2A33Window(tx.text, p, len(s.val))
+				switch {
+				case !inWin:
+					otherN++
+					otherWhy[why]++
+				case s.lit == "bare":
+					contractBare++
+				default:
+					contractN++
+					if !hasDigitOrSymbol(s.val) {
+						contractLetters++
+					}
+					contractList = append(contractList, v)
+				}
+			}
+		}
+	}
+	t.Logf("label=%s texts=%d secrets=%d noiseMax=%d cells (A leaks,B leaks,C leaks): none=%d only-C=%d only-B=%d B+C=%d only-A=%d A+C=%d A+B=%d all=%d", label, texts, secrets, noiseMax,
+		cells[0], cells[1], cells[2], cells[3], cells[4], cells[5], cells[6], cells[7])
+	t.Logf("A redacts, C leaks=%d: contract violations (quoted literal, a ';' ends A's statement after the secret)=%d (letters %d); bare words in such a statement=%d; outside the contract=%d.   A redacts, B leaks=%d   MONOTONE (B redacts, C leaks)=%d   A leaks, C redacts=%d",
+		cells[1]+cells[3], contractN, contractLetters, contractBare, otherN, cells[2]+cells[3], cells[1]+cells[5], cells[4]+cells[6])
+	if withF {
+		t.Logf("first form abd00d3: B redacts, F leaks = %d", bothF)
+	}
+	t.Logf("text-level: B changed and C unchanged=%d  count(C)<count(B)=%d  not a fixed point=%d  non-deterministic=%d  invalid UTF-8=%d  panics=%d", changedViol, countViol, notFixed, nonDet, badUTF8, panics)
+	for _, e := range examples {
+		t.Logf("  %s", e)
+	}
+	var whys []string
+	for w, c := range otherWhy {
+		whys = append(whys, fmt.Sprintf("%s: %d", w, c))
+	}
+	sort.Strings(whys)
+	t.Logf("A redacts, C leaks, outside the contract, by reason: %s", strings.Join(whys, "; "))
+	report := func(title string, list []r2Viol, limit int, pred func(v r2Viol) func(string) bool) {
+		groups := map[string]*struct {
+			n   int
+			ex  string
+			key string
+		}{}
+		for i, v := range list {
+			if i >= limit {
+				break
+			}
+			small := r2Shrink(v.tx.text, pred(v))
+			key := r2MaskFocal(small, v.tx, v.sec.val)
+			g := groups[key]
+			if g == nil {
+				g = &struct {
+					n   int
+					ex  string
+					key string
+				}{ex: fmt.Sprintf("%s|%s|%s", v.sec.clause, v.sec.lit, v.sec.shape)}
+				groups[key] = g
+			}
+			g.n++
+		}
+		keys := make([]string, 0, len(groups))
+		for k := range groups {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if groups[keys[i]].n != groups[keys[j]].n {
+				return groups[keys[i]].n > groups[keys[j]].n
+			}
+			return keys[i] < keys[j]
+		})
+		fam := map[string]int{}
+		famEx := map[string]string{}
+		for _, k := range keys {
+			f := r2Family(k)
+			fam[f] += groups[k].n
+			if _, ok := famEx[f]; !ok {
+				famEx[f] = k
+			}
+		}
+		var fl []string
+		for f, c := range fam {
+			fl = append(fl, fmt.Sprintf("%s=%d", f, c))
+		}
+		sort.Strings(fl)
+		t.Logf("== %s: %d violations (%d shrunk) in %d distinct minimal texts; by family of the minimal text: %s", title, len(list), min(len(list), limit), len(keys), strings.Join(fl, " "))
+		if e, ok := famEx["other"]; ok {
+			t.Logf("   first minimal text of family 'other': %q", e)
+		}
+		for gi, k := range keys {
+			if gi >= showMax {
+				t.Logf("   ... %d more minimal texts", len(keys)-showMax)
+				break
+			}
+			t.Logf("%6d  [%s]  %q", groups[k].n, groups[k].ex, k)
+		}
+		for _, k := range keys { // every minimal text of the family "other" (neither a backslash before a quote nor an OR REPLACE head)
+			if r2Family(k) == "other" {
+				t.Logf("   OTHER %3d  [%s]  %q", groups[k].n, groups[k].ex, k)
+			}
+		}
+	}
+	report("MONOTONE VIOLATIONS (B redacts, C leaks)", monoList, 1000, func(v r2Viol) func(string) bool {
+		return func(s string) bool {
+			if !r2KeepContext(s, v) {
+				return false
+			}
+			ob, _ := redB(s)
+			oc, _ := redC(s)
+			return !leaks(ob, v.sec.val) && leaks(oc, v.sec.val)
+		}
+	})
+	report("CONTRACT VIOLATIONS (A redacts, a ';' ends A's statement after the secret, C leaks; quoted literals)", contractList, shrinkMax, func(v r2Viol) func(string) bool {
+		return func(s string) bool {
+			if !r2KeepContext(s, v) {
+				return false
+			}
+			p := strings.Index(s, v.sec.val)
+			oa, _ := redA(s)
+			oc, _ := redC(s)
+			if leaks(oa, v.sec.val) || !leaks(oc, v.sec.val) {
+				return false
+			}
+			in, _ := r2A33Window(s, p, len(v.sec.val))
+			return in
+		}
+	})
+}

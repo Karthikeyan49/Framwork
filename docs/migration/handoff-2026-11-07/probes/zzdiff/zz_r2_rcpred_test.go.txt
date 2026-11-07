@@ -1,0 +1,156 @@
+package zzdiff
+
+// R2: R's generator (rcMake, the same labels as TestRCSecretsDifferential) judged with R2's own predicate: the contract of the second form (A redacts, a ";" ends the statement that A read after
+// the secret, C leaks; bare words apart) and the monotone property (B redacts, C leaks). Every violation is shrunk to a minimal text and grouped by family.
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+)
+
+type r2v struct {
+	text, val, lit, clause string
+	ctxB, ctxA             string
+	nstmt                  int
+}
+
+func r2ShrinkPred(kind string, v r2v) func(string) bool {
+	return func(s string) bool {
+		p := strings.Index(s, v.val)
+		if p < 0 {
+			return false
+		}
+		e := p + len(v.val)
+		if !strings.HasSuffix(s[:p], v.ctxB) || !strings.HasPrefix(s[e:], v.ctxA) {
+			return false
+		}
+		oc, _ := redC(s)
+		if !leaks(oc, v.val) {
+			return false
+		}
+		if kind == "mono" {
+			ob, _ := redB(s)
+			return !leaks(ob, v.val)
+		}
+		oa, _ := redA(s)
+		if leaks(oa, v.val) {
+			return false
+		}
+		in, _ := r2A33Window(s, p, len(v.val))
+		return in
+	}
+}
+
+func TestR2ContractOnRC(t *testing.T) {
+	n := envInt("RC_N", 100000)
+	label := os.Getenv("RC_LABEL")
+	if label == "" {
+		label = "recheck/run1"
+	}
+	shrinkMax := envInt("R2_SHRINK", 100000)
+	r, sr := rngOf(label+"/dims"), rngOf(label+"/secrets")
+	var secrets, regress, contract, bare, other, mono, monoText int
+	var contractList, monoList []r2v
+	for i := 0; i < n; i++ {
+		tx := rcMake(r, sr)
+		outA, _ := redA(tx.text)
+		outB, _ := redB(tx.text)
+		outC, _ := redC(tx.text)
+		for _, st := range tx.stmts {
+			for k, sec := range st.secrets {
+				secrets++
+				la, lb, lc := leaks(outA, sec), leaks(outB, sec), leaks(outC, sec)
+				lit := st.lit
+				if k > 0 {
+					lit = "single"
+				}
+				p := strings.Index(tx.text, sec)
+				cb, ca := "", ""
+				if p >= 0 {
+					cb, ca = tx.text[max(0, p-2):p], tx.text[p+len(sec):min(len(tx.text), p+len(sec)+2)]
+				}
+				v := r2v{text: tx.text, val: sec, lit: lit, clause: st.kind, ctxB: cb, ctxA: ca, nstmt: len(tx.stmts)}
+				if !lb && lc {
+					mono++
+					monoList = append(monoList, v)
+				}
+				if !la && lc {
+					regress++
+					in, _ := r2A33Window(tx.text, p, len(sec))
+					switch {
+					case !in:
+						other++
+					case lit == "bare":
+						bare++
+					default:
+						contract++
+						contractList = append(contractList, v)
+					}
+				}
+			}
+		}
+		if outB != tx.text && outC == tx.text {
+			monoText++
+		}
+	}
+	t.Logf("R's generator, label %s: texts=%d secrets=%d  A redacts/C leaks=%d  of which contract violations (quoted, ';' ends A's statement after the secret)=%d, bare words=%d, outside the contract=%d  | MONOTONE (B redacts, C leaks)=%d  B changed and C unchanged (texts)=%d",
+		label, n, secrets, regress, contract, bare, other, mono, monoText)
+	report := func(title, kind string, list []r2v, limit int) {
+		fam := map[string]int{}
+		groups := map[string]int{}
+		ex := map[string]string{}
+		for i, v := range list {
+			if i >= limit {
+				break
+			}
+			small := r2Shrink(v.text, r2ShrinkPred(kind, v))
+			key := strings.ReplaceAll(small, v.val, "<S>")
+			groups[key]++
+			f := r2Family(key)
+			fam[f]++
+			if _, ok := ex[f]; !ok {
+				ex[f] = key
+			}
+		}
+		var fl []string
+		for f, c := range fam {
+			fl = append(fl, fmt.Sprintf("%s=%d", f, c))
+		}
+		sort.Strings(fl)
+		t.Logf("== %s: %d violations, %d shrunk, by family of the minimal text: %s", title, len(list), min(len(list), limit), strings.Join(fl, " "))
+		var fk []string
+		for f := range ex {
+			fk = append(fk, f)
+		}
+		sort.Strings(fk)
+		for _, f := range fk {
+			t.Logf("   family %-20s e.g. %q", f, ex[f])
+		}
+		keys := make([]string, 0, len(groups))
+		for k := range groups {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if groups[keys[i]] != groups[keys[j]] {
+				return groups[keys[i]] > groups[keys[j]]
+			}
+			return keys[i] < keys[j]
+		})
+		for i, k := range keys {
+			if i >= 12 {
+				break
+			}
+			t.Logf("   %4d  %q", groups[k], k)
+		}
+		for _, k := range keys {
+			if r2Family(k) == "other" {
+				t.Logf("   OTHER %3d  %q", groups[k], k)
+			}
+		}
+	}
+	report("MONOTONE", "mono", monoList, 100000)
+	report("CONTRACT (quoted literals)", "contract", contractList, shrinkMax)
+}

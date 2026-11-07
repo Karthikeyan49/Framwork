@@ -1,0 +1,21 @@
+
+## Attacks that held
+
+Each line is an executed probe unless it says "read".
+
+1. **The forms of the fix** (`TestRCTH01Rows`, `TestZZTriNearestHead`, `TestZZTriSemicolonVariants`, 8 shapes of a 12-character value): rows 1 to 11 of the third review's TH-01 table leak in B for every shape of letters (letters, lower, upper, one punctuation mark, two words and a hyphen) and are redacted in C; the shapes with a digit or a symbol are redacted by all three;
+   the balanced-quote controls (rows 12 to 14) hold; row 15 and H1g (the lower case, no `;`, no closing quote class) leak in B and C as documented. H1a to H1c and H1h (the nearest head, TH-09) are redacted in C and leaked in B; the controls H1d to H1f hold. S2, S3, S5 are redacted in C; S1 leaks in A and C (letters shapes) as the facts say.
+2. **The SQL differential of the third review, on `abd00d3`** (`ZZ_COMBOS=40000 ... -run TestZZSQLDifferential`, 309.8 s, `GOMAXPROCS=1`): 296,384 texts, bothRedact 66,011, bothLeak 120,740, regressions 23,830, gains 85,803, named 23,740, unnamed **90**, all of the one shape the facts name (a `PASSWORD` literal `'<S>\'`, lower or mixed case, "semicolon later", 40 and 50 in two groups): identical to the integrator's figures.
+   SQLB
+3. **Ordinary-text corpora** (`TestZZProseDifferential|TestZZNearMissesByTemplate|TestZZRepositoryProse|TestZZRepositoryWindows|TestZZClaim43|TestZZPasswordLiteralAtADistance|TestZZNetrcPossessive|TestZZDecimalSizes|TestZZSpecWidening`, B and C, `diff` of the normalised logs): identical except the repository-prose summary
+   line (332 tracked markdown files of `05575d4`, 38,590 non-blank lines: changed by B 1,026, by C 1,028; `f33a0b5`-only 15 to 13) and its two examples (ADR104 lines 862 and 863, which describe the redactor). The 29,568 near misses, the 199 requests, the 43 sentences (30 kept, 13 destroyed) and the 4,000 and 16,000 byte windows do not differ.
+   (The facts say 333 files; `git ls-tree -r --name-only 05575d4 | grep -c '\.md$'` is 332.)
+4. **Fixed point, determinism, valid UTF-8, no panic over 240,000 generated texts that include the new shapes** (`TestRCSecretsDifferential`: 100,000 + 40,000 texts, three redactors; `TestRCProperty`: 100,000 texts, C only: SQL statements of the generator, fragment mixtures of 1 to 14 pieces with the new shapes (stray quotes, possessives, head words of the prose, `;` next to a literal,
+   the bare word `password`, multi-byte look-alikes), and the same texts cut at a random byte): C has 0 texts that are not a fixed point (a second pass finds nothing and counts 0), 0 non-deterministic, 0 invalid UTF-8 from valid input, 0 panics; `REDACT_PROPERTY_RUNS=200000 ... -run TestRedactionIsIdempotentOnMixedFragments`: PASS 77.9 s.
+   Read: the edits are made at the boundaries of regular-expression matches and `sqlStatementEnd` stops only at an ASCII `;` or the end, so no cut falls inside a rune; the marker replaces the words of the clause as well, so a second pass has no `identified by` left to read; `semicolonFollows(span, len(span))` is an empty rest (the unit test has the case) and
+   `heads[0]` always exists (the span begins with its first head).
+5. **"B changed, C unchanged"**: 0 of 140,000 generated texts (the change adds redaction at the level of the text, whatever it does to a given secret: TR-01); `count(C) < count(B)` in 1 of them (the TR-01 text).
+6. **Cost is linear** (`TestRCCost`, 27 shapes for the new code at 12, 48, 192 and 768 KiB, A against B against C): no pair of sizes 4x apart above 6x for C (largest 5.11, `(create user x $$ identified by 'abcd' ) x N`, 49 to 196 KiB); worst figure for C 3.98 microseconds a byte at 768 KiB (`apostrophe + (grant a on b to c identified by 'abcd' ) x N`),
+   B 3.94 and A 3.89 (prose: 3.83, 3.78, 3.89); the shapes that C redacts and B does not (`R06`, `R08`, `R09`, `R10`, `R23`: hidden `;`, many `PASSWORD` literals, long runs of blanks) cost 1.3 to 2.2 times B per byte, because a text with an edit gets a second pass of the table (`settled`), and are linear (3.9 to 4.3 for 4x the size). Noise: COSTNOISE.
+   `TestStatementScanIsLinear` under `-race`: PASS (7.18 s).
+7. **The new tests are not vacuous**: 20 of the 21 rows of the two new tests are redacted by C and leak in B (`TestRCNewTestRows`); the 36 mutants of section "Negative controls" are killed except the ones listed there.

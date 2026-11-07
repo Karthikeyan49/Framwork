@@ -1,0 +1,148 @@
+package zzdiff
+
+// R2 ordinary text: a grid of requests of an application builder around the changed logic. No secret in it: the quoted words are the ordinary words of rcWords. "destroyed" = the output differs
+// from the input. A = f33a0b5, B = 05575d4, C = 45edf24 (or abd00d3 with R2_C=first).
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+)
+
+type r2o struct{ k, v string }
+
+var r2oHeads = []r2o{
+	{"create-user", "Create user profiles so that each user sees"}, {"alter-role", "Alter role pages so that each owner sees"}, {"create-group", "Create group chats where each member sees"},
+	{"grant-on-to", "Grant access on the dashboard to the finance team, who see"}, {"create-or-replace", "Create or replace user records where each row shows"},
+	{"grant-no-target", "Please grant access to the team, and show"}, {"create-login", "Create login screen where the form shows"}, {"lower-create-user", "create user form where the page shows"},
+}
+
+var r2oApos = []r2o{{"none", ""}, {"in-head", " for the manager's team,"}, {"before-head", ""}, {"in-tail", ""}}
+
+var r2oLabels = []r2o{
+	{"password-sq", "a password '{w}'"}, {"identified-sq", "a label identified by '{w}'"}, {"with-password-sq", "a field with password '{w}'"}, {"password-dq", "a password \"{w}\""},
+	{"identified-dq", "a label identified by \"{w}\""}, {"identified-bare-quote", "a label identified by email \"{w}\""}, {"password-of-label", "the password '{w}' label"},
+	{"identified-by-password", "a label identified by password '{w}'"},
+}
+
+var r2oSemi = []r2o{
+	{"none", ""}, {"semi-next", ";"}, {"semi-after-word", " field;"}, {"semi-then-text", "; add a link"}, {"semi-later-sentence", " field. Then continue; done."},
+	{"semi-in-later-literal", " placeholder 'a;b' field"}, {"semi-before-label-only", ""},
+}
+
+var r2oTails = []r2o{{"none", ""}, {"and-save", " and then save"}, {"see-form", " (see the form)"}}
+
+func r2oBuild(h, ap, lab, semi, tail r2o, w string) string {
+	label := strings.ReplaceAll(lab.v, "{w}", w)
+	var s string
+	pre := ""
+	if ap.k == "before-head" {
+		pre = "The customer's admin wants this: "
+	}
+	if semi.k == "semi-before-label-only" {
+		s = pre + h.v + ap.v + " name 'Name'; " + label
+	} else {
+		s = pre + h.v + ap.v + " " + label + semi.v
+	}
+	s += tail.v
+	if ap.k == "in-tail" {
+		s += ". It's shown in the owner's view"
+	}
+	return s
+}
+
+func TestR2OrdinaryGrid(t *testing.T) {
+	cname := "C"
+	type agg struct{ n, a, b, c, newA, newBoth, restored, moreThanB int }
+	byHead, byLabel, bySemi, byAp := map[string]*agg{}, map[string]*agg{}, map[string]*agg{}, map[string]*agg{}
+	var tot agg
+	newAList := map[string]string{}
+	newBothList := map[string]string{} // destroyed by C, kept by A and by B
+	add := func(m map[string]*agg, k string, a, b, c, more bool) {
+		g := m[k]
+		if g == nil {
+			g = &agg{}
+			m[k] = g
+		}
+		g.n++
+		g.a += b2i(a)
+		g.b += b2i(b)
+		g.c += b2i(c)
+		g.newA += b2i(c && !a)
+		g.newBoth += b2i(c && !a && !b)
+		g.restored += b2i(c && a && !b)
+		g.moreThanB += b2i(more)
+	}
+	for _, h := range r2oHeads {
+		for _, ap := range r2oApos {
+			for _, lab := range r2oLabels {
+				for _, semi := range r2oSemi {
+					for _, tail := range r2oTails {
+						var na, nb, nc int
+						for _, w := range rcWords {
+							text := r2oBuild(h, ap, lab, semi, tail, w)
+							a, b, c := changed3(text)
+							ob, _ := redB(text)
+							oc, _ := redC(text)
+							more := b && c && len(oc) < len(ob) // both destroy it and C removes more
+							na, nb, nc = na+b2i(a), nb+b2i(b), nc+b2i(c)
+							key := fmt.Sprintf("head=%s ap=%s label=%s semi=%s tail=%s", h.k, ap.k, lab.k, semi.k, tail.k)
+							for _, m := range []struct {
+								m map[string]*agg
+								k string
+							}{{byHead, h.k}, {byLabel, lab.k}, {bySemi, semi.k}, {byAp, ap.k}} {
+								add(m.m, m.k, a, b, c, more)
+							}
+							tot.n++
+							tot.a += b2i(a)
+							tot.b += b2i(b)
+							tot.c += b2i(c)
+							tot.newA += b2i(c && !a)
+							tot.newBoth += b2i(c && !a && !b)
+							tot.restored += b2i(c && a && !b)
+							tot.moreThanB += b2i(more)
+							if c && !a {
+								if _, ok := newAList[key]; !ok {
+									newAList[key] = text
+								}
+							}
+							if c && !a && !b {
+								if _, ok := newBothList[key]; !ok {
+									newBothList[key] = text
+								}
+							}
+						}
+						_, _, _ = na, nb, nc
+					}
+				}
+			}
+		}
+	}
+	t.Logf("ordinary grid: texts=%d destroyed A=%d B=%d %s=%d | destroyed by C and kept by A (new against f33a0b5)=%d | by C and by neither A nor B=%d | restored (A and C, not B)=%d | destroyed by B and C, C leaves less=%d", tot.n, tot.a, tot.b, cname, tot.c, tot.newA, tot.newBoth, tot.restored, tot.moreThanB)
+	dump := func(title string, m map[string]*agg) {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			g := m[k]
+			t.Logf("  %-8s %-26s n=%5d  A=%5d B=%5d C=%5d   C-and-not-A=%4d  C-and-neither=%4d  restored=%4d  C-removes-more-than-B=%4d", title, k, g.n, g.a, g.b, g.c, g.newA, g.newBoth, g.restored, g.moreThanB)
+		}
+	}
+	dump("head", byHead)
+	dump("apos", byAp)
+	dump("label", byLabel)
+	dump("semi", bySemi)
+	keys := make([]string, 0, len(newBothList))
+	for k := range newBothList {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	t.Logf("templates with a text destroyed by C and kept by BOTH A and B: %d", len(keys))
+	for _, k := range keys {
+		t.Logf("   %s\n        e.g. %q", k, newBothList[k])
+	}
+	t.Logf("templates with a text destroyed by C and kept by A (B may destroy it too: TH-02): %d (not listed)", len(newAList))
+}

@@ -1,0 +1,175 @@
+package zzdiff
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 400 short strings (my own mix: ordinary requests and labels, the forms of every rule with generated secrets): the time of the whole set through f33a0b5 and through HEAD,
+// alternating the two, best and median of several rounds. Run it in a plain build and with -race: ADR104 item 16 j says HEAD is about 2% slower in a plain build and about 14% under -race.
+
+func shortStrings() []string {
+	r := rngOf("third/short/strings")
+	var out []string
+	for _, p := range myProse {
+		out = append(out, p)
+	}
+	secrets := func() string { return secretOf(r, shapeNames[r.Intn(len(shapeNames))], 8+r.Intn(16)) }
+	forms := []string{
+		"curl -u bob:%s https://api.example.com/v1/orders", "sshpass -p %s ssh deploy@host", "mysql -u root -p%s orders", "docker login -u bob -p %s registry.example.com",
+		"CREATE USER bob IDENTIFIED BY '%s';", "create user app identified by '%s'.", "ALTER ROLE app WITH LOGIN PASSWORD '%s' VALID UNTIL 'infinity';", "GRANT ALL ON db.* TO bob IDENTIFIED BY '%s';",
+		"machine api.example.com login bob password %s", "default login anonymous password %s", "machine host.example.com password %s",
+		"password=%s", "DB_PASSWORD: %s", "The password is %s.", "dbPassword := \"%s\"", "'password' => '%s',", "if token == \"%s\" {",
+		"Authorization: Bearer %s", "postgres://app:%s@db.example.com:5432/orders", "sk-%s", "token %s for the call", "Use the key %s in the header",
+	}
+	for len(out) < 400 {
+		f := forms[r.Intn(len(forms))]
+		out = append(out, fmt.Sprintf(f, secrets()))
+		if r.Intn(3) == 0 {
+			out = append(out, pickS(r, proseBits)+" "+pickS(r, proseBits))
+		}
+	}
+	return out[:400]
+}
+
+func TestZZShortStrings(t *testing.T) {
+	set := shortStrings()
+	switch os.Getenv("ZZ_MIX") {
+	case "prose": // my requests only, repeated to 400 strings
+		set = nil
+		for len(set) < 400 {
+			set = append(set, myProse...)
+		}
+		set = set[:400]
+	case "forms": // only the forms of the rules, with secrets
+		var forms []string
+		for _, s := range set {
+			if !strings.Contains(strings.Join(myProse, "\n"), s) {
+				forms = append(forms, s)
+			}
+		}
+		set = nil
+		for len(set) < 400 {
+			set = append(set, forms...)
+		}
+		set = set[:400]
+	}
+	bytesTotal := 0
+	for _, s := range set {
+		bytesTotal += len(s)
+	}
+	rounds, inner := 7, 12
+	if v := os.Getenv("ZZ_ROUNDS"); v != "" {
+		fmt.Sscan(v, &rounds)
+	}
+	var oldT, newT []time.Duration
+	run := func(f func(string) (string, int)) time.Duration {
+		t0 := time.Now()
+		for i := 0; i < inner; i++ {
+			for _, s := range set {
+				f(s)
+			}
+		}
+		return time.Since(t0)
+	}
+	run(oldR) // warm up
+	run(newR)
+	for i := 0; i < rounds; i++ {
+		if i%2 == 0 {
+			oldT = append(oldT, run(oldR))
+			newT = append(newT, run(newR))
+		} else {
+			newT = append(newT, run(newR))
+			oldT = append(oldT, run(oldR))
+		}
+	}
+	sort.Slice(oldT, func(a, b int) bool { return oldT[a] < oldT[b] })
+	sort.Slice(newT, func(a, b int) bool { return newT[a] < newT[b] })
+	per := func(d time.Duration) float64 { return float64(d.Nanoseconds()) / 1e6 / float64(inner) }
+	t.Logf("400 strings, %d bytes; %d passes per round, %d rounds. Per pass: f33a0b5 best %.1f ms median %.1f ms | HEAD best %.1f ms median %.1f ms | HEAD/f33a0b5 best %.3f median %.3f; spread (worst/best) f33a0b5 %.2f HEAD %.2f",
+		bytesTotal, inner, rounds, per(oldT[0]), per(oldT[len(oldT)/2]), per(newT[0]), per(newT[len(newT)/2]),
+		float64(newT[0])/float64(oldT[0]), float64(newT[len(newT)/2])/float64(oldT[len(oldT)/2]), float64(oldT[len(oldT)-1])/float64(oldT[0]), float64(newT[len(newT)-1])/float64(newT[0]))
+	_ = strings.Join
+}
+
+// One shape at a time: the count of a second pass over a bare word that the statement scan has already replaced (a marker must not be a credential).
+func TestZZMarkerIsNotACredential(t *testing.T) {
+	r := rngOf("third/marker/words")
+	word := string(fill(r, 8, lowerSet))
+	for _, text := range []string{
+		"CREATE USER scott IDENTIFIED BY " + word + ";",
+		"ALTER USER scott IDENTIFIED BY " + word + " ;",
+		"GRANT ALL ON db.* TO scott IDENTIFIED BY " + word + ";",
+		"create user scott identified by " + word + ";",
+		"CREATE USER scott IDENTIFIED BY " + word + "7;",
+		"CREATE USER 'a'@'h' IDENTIFIED BY 'x1y2z3w4', 'b'@'h' IDENTIFIED BY " + word + ";",
+	} {
+		for name, f := range map[string]func(string) (string, int){"f33a0b5": oldR, "HEAD": newR} {
+			out, n := f(text)
+			again, m := f(out)
+			t.Logf("%-8s n=%d second pass n=%d same text=%v   %q -> %q", name, n, m, again == out, strings.ReplaceAll(text, word, "<W>"), strings.ReplaceAll(out, word, "<W>"))
+		}
+	}
+}
+
+// Where does the time go: every rule of the table over the same 400 strings, f33a0b5 and HEAD.
+func TestZZRuleTimes(t *testing.T) {
+	set := shortStrings()
+	if os.Getenv("ZZ_MIX") == "prose" {
+		set = nil
+		for len(set) < 400 {
+			set = append(set, myProse...)
+		}
+		set = set[:400]
+	}
+	inner := 4
+	zzf33RuleTimes(set, 1)
+	zzheadRuleTimes(set, 1)
+	var on, hn []string
+	var ot, ht []time.Duration
+	for r := 0; r < 3; r++ {
+		a, b := zzf33RuleTimes(set, inner)
+		c, d := zzheadRuleTimes(set, inner)
+		on, hn = a, c
+		if ot == nil {
+			ot, ht = b, d
+		} else {
+			for i := range b {
+				if b[i] < ot[i] {
+					ot[i] = b[i]
+				}
+			}
+			for i := range d {
+				if d[i] < ht[i] {
+					ht[i] = d[i]
+				}
+			}
+		}
+	}
+	var sumO, sumH time.Duration
+	for i := range ot {
+		sumO += ot[i]
+	}
+	for i := range ht {
+		sumH += ht[i]
+	}
+	t.Logf("table rules over 400 strings x %d passes: f33a0b5 %d rules %.1f ms, HEAD %d rules %.1f ms (per pass)", inner, len(ot), float64(sumO.Microseconds())/1000/float64(inner), len(ht), float64(sumH.Microseconds())/1000/float64(inner))
+	for i := range ht {
+		o := time.Duration(0)
+		name := "(new rule)"
+		if i < len(ot) {
+			o = ot[i]
+			name = on[i]
+		} else {
+			name = hn[i]
+		}
+		t.Logf("  rule %2d %-14s f33a0b5 %7.1f ms  HEAD %7.1f ms", i, name, float64(o.Microseconds())/1000/float64(inner), float64(ht[i].Microseconds())/1000/float64(inner))
+	}
+	oa, ob := zzf33AssignTime(set, inner)
+	ha, hb := zzheadAssignTime(set, inner)
+	t.Logf("assignment pass: f33a0b5 %.1f ms HEAD %.1f ms; hex+base64: f33a0b5 %.1f ms HEAD %.1f ms", float64(oa.Microseconds())/1000/float64(inner), float64(ha.Microseconds())/1000/float64(inner), float64(ob.Microseconds())/1000/float64(inner), float64(hb.Microseconds())/1000/float64(inner))
+}

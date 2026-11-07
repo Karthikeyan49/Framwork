@@ -1,0 +1,85 @@
+package zzdiff
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The contract of the second form: whatever f33a0b5 redacted in a statement that a ";" ends, the tree redacts. For every secret of R's generator that f33a0b5 redacts and the tree
+// leaks, ask whether its clause lies in a statement of f33a0b5 (its head regular expression, cut at the next head and at 1,000 bytes after the head) that a ";" ends (the first ";"
+// whatever the quotes), after the target of a GRANT. Those are the violations of the contract; the rest are its stated exceptions.
+func TestZZContract(t *testing.T) {
+	n := envInt("RC_N", 50000)
+	label := os.Getenv("RC_LABEL")
+	if label == "" {
+		label = "recheck/main"
+	}
+	r, sr := rngOf(label+"/dims"), rngOf(label+"/secrets")
+	headRe := regexp.MustCompile(`(?i)\b(?:(?:create|alter)\s+(?:user|role|group|login)\b|grant\b)`)
+	targetRe := regexp.MustCompile(`(?is)^grant\b.*?\son\s.*?\sto\s`)
+	var regressions, secrets, violations int
+	groups := map[string]int{}
+	examples := map[string]string{}
+	for i := 0; i < n; i++ {
+		tx := rcMake(r, sr)
+		outA, _ := redA(tx.text)
+		outC, _ := redC(tx.text)
+		heads := headRe.FindAllStringIndex(tx.text, -1)
+		all := []string{}
+		for _, st := range tx.stmts {
+			all = append(all, st.secrets...)
+		}
+		for _, st := range tx.stmts {
+			for _, sec := range st.secrets {
+				secrets++
+				if leaks(outA, sec) || !leaks(outC, sec) {
+					continue
+				}
+				regressions++
+				p := strings.Index(tx.text, sec)
+				inTerminated := false
+				for k, h := range heads {
+					cut := min(len(tx.text), h[1]+1000)
+					if k+1 < len(heads) {
+						cut = min(cut, heads[k+1][0])
+					}
+					j := strings.IndexByte(tx.text[h[1]:cut], ';')
+					if j < 0 || p < h[0] || p+len(sec) > h[1]+j {
+						continue
+					}
+					if strings.EqualFold(tx.text[h[0]:min(h[0]+5, len(tx.text))], "grant") {
+						if loc := targetRe.FindStringIndex(tx.text[h[0]:cut]); loc == nil || h[0]+loc[1] > p {
+							continue
+						}
+					}
+					inTerminated = true
+					break
+				}
+				if inTerminated {
+					violations++
+					key := st.kind + " | " + st.lit + " | " + rcShapeClass(sec)
+					groups[key]++
+					if _, ok := examples[key]; !ok {
+						examples[key] = maskAll(tx.text, all)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("texts=%d secrets=%d  A redacts and C leaks=%d  of which in a statement of f33a0b5 that a ';' ends (VIOLATIONS of the contract)=%d", n, secrets, regressions, violations)
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(a, b int) bool { return groups[keys[a]] > groups[keys[b]] })
+	for i, k := range keys {
+		if i >= 12 {
+			break
+		}
+		t.Logf("  %5d  %s\n          e.g. %s", groups[k], k, strings.ReplaceAll(fmt.Sprintf("%q", examples[k]), "\\\\", "\\"))
+	}
+}

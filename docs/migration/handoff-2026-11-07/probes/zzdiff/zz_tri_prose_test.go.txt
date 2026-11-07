@@ -1,0 +1,40 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+// How much ordinary text does the evidence of the fix destroy, against f33a0b5 and against 05575d4? Seven ordinary words in each template.
+func TestZZTriProseStray(t *testing.T) {
+	words := []string{"hint", "confirm", "label", "reset", "strength", "optional", "forgot"}
+	templates := []struct{ name, text string }{
+		{"P1 PASSWORD at a distance, stray apostrophe, ';' after", "Create user profiles for the manager's team so that each user sees a password '{w}' field; add a link under it."},
+		{"P2 the same without the apostrophe (TH-02)", "Create user profiles so that each user sees a password '{w}' field; add a link under it."},
+		{"P3 stray apostrophe, no ';' at all", "Create user profiles for the manager's team so that each user sees a password '{w}' field."},
+		{"P4 alter role, stray apostrophe, ';' after", "Alter role pages for the owner's view show a password '{w}' hint; keep the rest."},
+		{"P5 create group, stray apostrophe, ';' after", "Create group chats where the owner's invite has a password '{w}' on it; members join with it."},
+		{"P6 IDENTIFIED BY, stray apostrophe, ';' after", "Create user records for the manager's team identified by '{w}' in the label; add more."},
+		{"P7 the apostrophe after the clause", "Create user accounts identified by '{w}'; the manager's note is free text."},
+		{"P8 stray apostrophe, ';' directly after the word", "Create user records for the manager's team identified by '{w}'; add more."},
+		{"P9 a 'grant' sentence, then a password label, ';' after", "Grant the manager's team read access, and show a password '{w}' field; save it."},
+	}
+	for _, tc := range templates {
+		var old, prev, cur int
+		for _, w := range words {
+			text := strings.ReplaceAll(tc.text, "{w}", w)
+			if o, _ := oldR(text); o != text {
+				old++
+			}
+			if p, _ := zzprev.Redact(text); p != text {
+				prev++
+			}
+			if h, _ := newR(text); h != text {
+				cur++
+			}
+		}
+		t.Logf("%-62s destroyed of %d: f33a0b5 %d, 05575d4 %d, fix %d", tc.name, len(words), old, prev, cur)
+	}
+}

@@ -1,0 +1,76 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// A multi-byte rune (2, 3 and 4 bytes) put at every rune boundary of statements of every kind, and the same statements cut at every byte: HEAD (and f33a0b5) must not
+// panic, must return valid UTF-8 for valid UTF-8, and a secret that the plain text hides must stay hidden.
+
+func TestZZUTF8Boundaries(t *testing.T) {
+	r := rngOf("third/utf8/secrets")
+	s := secretOf(r, "alnum", 12)
+	l := secretOf(r, "lower", 12)
+	bases := []string{
+		"CREATE USER bob IDENTIFIED BY '" + s + "';",
+		"ALTER ROLE app WITH PASSWORD '" + s + "' VALID UNTIL 'infinity';",
+		"create user bob identified by '" + l + "'",
+		"create user bob identified by '" + l + "';",
+		"GRANT ALL ON db.* TO bob IDENTIFIED BY " + s + ";",
+		"CREATE USER a IDENTIFIED BY 'x1y2z3w4', b IDENTIFIED BY '" + s + "'; GRANT SELECT ON t TO a;",
+		"machine h.example.com login u password " + s,
+		"default login anonymous password " + s,
+		"curl -u bob:" + s + " https://h/x",
+		"mysql -u root -p'" + s + "' orders",
+		"if password == \"" + s + "\" {",
+		"CREATE ROLE r PASSWORD $$" + s + "$$;",
+		"psql -c \"ALTER USER app PASSWORD '" + l + "'\"",
+	}
+	fillers := []string{runeStr(0xe9), runeStr(0x4e2d), runeStr(0x1f600), runeStr(0xa0), runeStr(0x455), runeStr(0xff1b)}
+	texts, bad := 0, 0
+	for _, base := range bases {
+		secret := s
+		if strings.Contains(base, l) {
+			secret = l
+		}
+		for _, f := range fillers {
+			for i := 0; i <= len(base); i++ {
+				if i < len(base) && !utf8.RuneStart(base[i]) {
+					continue
+				}
+				text := base[:i] + f + base[i:]
+				texts++
+				for name, impl := range map[string]func(string) (string, int){"f33a0b5": oldR, "HEAD": newR} {
+					out, _ := impl(text)
+					if !utf8.ValidString(out) {
+						bad++
+						t.Errorf("%s: invalid UTF-8 for filler %U at %d of %q", name, []rune(f)[0], i, strings.ReplaceAll(base, secret, "<S>"))
+					}
+				}
+			}
+		}
+		// every prefix of the base (a cut at every byte, in the middle of a rune too when the base holds one)
+		for i := 0; i <= len(base); i++ {
+			for _, impl := range []func(string) (string, int){oldR, newR} {
+				out, _ := impl(base[:i])
+				if utf8.ValidString(base[:i]) && !utf8.ValidString(out) {
+					bad++
+				}
+			}
+		}
+	}
+	// a rune cut in the middle: bytes of a rune at the very end of a clause, an invalid byte inside a quoted password
+	for _, text := range []string{
+		"CREATE USER bob IDENTIFIED BY '" + s[:6] + "\xe4\xb8" + "';",
+		"create user bob identified by '" + l[:6] + "\xff" + l[6:] + "';",
+		"machine h.example.com password " + s[:6] + "\xc3",
+		"CREATE USER bob IDENTIFIED BY " + s + "\xe4\xb8;",
+	} {
+		for _, impl := range []func(string) (string, int){oldR, newR} {
+			impl(text) // no panic
+		}
+	}
+	t.Logf("%d texts with a rune inserted at every boundary of %d statements, six fillers (2, 3 and 4 bytes, no-break space, Cyrillic and fullwidth look-alikes), two redactors; every prefix of every statement; invalid UTF-8 outputs: %d", texts, len(bases), bad)
+}

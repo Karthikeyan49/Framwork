@@ -1,0 +1,44 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzhead"
+	"github.com/Karthikeyan49/Framwork/internal/zzprev"
+)
+
+// The generator's own text (its generated values, copied from the log), rebuilt exactly.
+func TestZZMono4(t *testing.T) {
+	bs := "\x5c"
+	vals := []string{"hgsbkguiidqy", "ucdvcosdxdwe", "cH=DXnDm", "mbQLJ86bNMgl", "97576769"}
+	text := "We create user accounts nightly. Run - run: Grant All On Db.* To app_01 'x identified with mysql_native_password by 'x" + bs + "'" + vals[0] + "', 'b'@'%' identified by '" + vals[1] + "'\n" +
+		`ALTER role "app" For The Owner's Use Identified By '` + vals[2] + bs + `' login password '` + vals[3] + `' valid until 'infinity';; alter role ` + "`app`" + ` REQUIRE SSL WITH LOGIN PASSWORD '` + vals[4] + `' password expire; and tell me.`
+	leaks := func(o string) string {
+		var b []string
+		for i, s := range vals {
+			if strings.Contains(o, s) {
+				b = append(b, "S"+string(rune('1'+i)))
+			}
+		}
+		return strings.Join(b, ",")
+	}
+	for _, c := range []struct{ name string; f func(string) (string, int) }{{"A f33a0b5", redA}, {"B 05575d4", redB}, {"C 45edf24", redC}} {
+		o, n := c.f(text)
+		t.Logf("%-10s count=%d leaks [%s]", c.name, n, leaks(o))
+	}
+	pb, _ := zzprev.Plain(text)
+	pc, _ := zzhead.Plain(text)
+	t.Logf("pass1 B leaks [%s]; C leaks [%s]", leaks(pb), leaks(pc))
+	// remove one thing at a time from the text to find what B's redaction of S1 and S2 depends on
+	variants := map[string]string{
+		"without the third line (ALTER role ...)": text[:strings.Index(text, "\nALTER role")],
+		"without 'x before identified":            strings.Replace(text, "app_01 'x identified", "app_01 identified", 1),
+		"without the leading sentence":            text[strings.Index(text, "Grant All"):],
+	}
+	for name, v := range variants {
+		ob, _ := redB(v)
+		oc, _ := redC(v)
+		t.Logf("%-42s B leaks [%s]  C leaks [%s]", name, leaks(ob), leaks(oc))
+	}
+}

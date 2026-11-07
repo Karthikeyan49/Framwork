@@ -1,0 +1,94 @@
+package zzdiff
+
+// Recheck: an experiment on the fix direction of TR-03 (zzfix = the tree's redact.go plus one case in sqlStatementEnd: a backslash before a quote OUTSIDE a literal escapes it). D = that experiment. Not a claim about the product.
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/Karthikeyan49/Framwork/internal/zzfix"
+)
+
+func redD(s string) (string, int) { return zzfix.Redact(s) }
+
+func TestRCFixExperiment(t *testing.T) {
+	type wrap struct {
+		name, open, close string
+		esc               func(string) string
+	}
+	dq := func(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+	id := func(s string) string { return s }
+	wraps := []wrap{{"none", "", "", id}, {"psql -c", `psql -c "`, `"`, dq}, {"json", `{"sql": "`, `"}`, dq}, {"python", `cur.execute("`, `")`, dq}}
+	names := []kv{{"app", "app"}, {`"app"`, `"app"`}, {"o'brien", "o'brien"}}
+	afters := []kv{{"; (last)", ";"}, {"valid until;", " valid until 'infinity';"}, {"connection limit;", " connection limit 5;"}, {"nosuperuser;", " nosuperuser;"}, {"in role;", " in role readers;"}}
+	shapes := []string{"letters", "lower", "upper", "wordword", "punct"}
+	t.Logf("TR-03 grid with the experiment: redacted shapes of 5, A|B|C|D")
+	for _, w := range wraps {
+		for _, nm := range names {
+			var cells []string
+			for _, af := range afters {
+				var r [4]int
+				for _, sh := range shapes {
+					sr := rngOf("recheck/grid/" + w.name + nm.k + af.k + sh)
+					s := secretOf(sr, sh, 12)
+					text := w.open + w.esc("alter role "+nm.v+" with password '"+s+"'"+af.v) + w.close
+					for i, f := range []func(string) (string, int){redA, redB, redC, redD} {
+						o, _ := f(text)
+						r[i] += b2i(!leaks(o, s))
+					}
+				}
+				cells = append(cells, fmt.Sprintf("%s:%d|%d|%d|%d", af.k, r[0], r[1], r[2], r[3]))
+			}
+			t.Logf("%-8s %-8s %s", w.name, nm.k, strings.Join(cells, "  "))
+		}
+	}
+	// the rows of TH-01 and the neighbours: redacted by D too?
+	bs := "\\"
+	rows := []c3{
+		{"1", "create user bob with the manager's rights identified by '{S}';"},
+		{"2", "create user bob -- the team's account\nidentified by '{S}';"},
+		{"3", "Create user accounts for the manager's team. Then run: create user bob identified by '{S}';"},
+		{"5", `{"sql": "create user ` + bs + `"app` + bs + `" identified by '{S}';"}`},
+		{"6", `cur.execute("alter role ` + bs + `"app` + bs + `" password '{S}';")`},
+		{"7", `psql -c "alter role ` + bs + `"app` + bs + `" with password '{S}';"`},
+		{"8", "create role app login password '{S}" + bs + "'; select 1;"},
+		{"9", `create user bob "identified by '{S}';`},
+		{"10", "create user bob `x identified by '{S}';"},
+		{"11", "create user bob with cost $$ identified by '{S}';"},
+		{"b1", "create user o'brien with password '{S}' valid until 'infinity';"},
+	}
+	for _, c := range rows {
+		var cells []string
+		for _, shape := range []string{"letters", "alnum"} {
+			sr := rngOf("recheck/fixrow/" + c.name + shape)
+			s := secretOf(sr, shape, 12)
+			text := strings.ReplaceAll(c.text, "{S}", s)
+			var m string
+			for _, f := range []func(string) (string, int){redA, redB, redC, redD} {
+				o, _ := f(text)
+				m += lc(leaks(o, s))
+			}
+			cells = append(cells, shape+"="+m)
+		}
+		t.Logf("row %-3s A B C D: %s", c.name, strings.Join(cells, " "))
+	}
+	// ordinary text: destroyed of 16, A / B / C / D
+	for _, c := range []otCase{
+		{"P1", "Create user profiles for the manager's team so that each user sees a password '{w}' field; add a link under it."},
+		{"Q1", "Create user profiles for the manager's team so that each user sees a password '{w}'; add a link under it."},
+		{"Q3", "Create user form for the manager's team with fields: username 'Name'; password '{w}'; role 'Role'."},
+		{"Q9", "Create user records, for the manager's team, identified by email \"{w}\"; add more."},
+		{"P6", "Create user records for the manager's team identified by '{w}' in the label; add more."},
+	} {
+		var n [4]int
+		for _, w := range rcWords {
+			text := strings.ReplaceAll(c.text, "{w}", w)
+			for i, f := range []func(string) (string, int){redA, redB, redC, redD} {
+				o, _ := f(text)
+				n[i] += b2i(o != text)
+			}
+		}
+		t.Logf("ordinary %-3s destroyed of 16: A %d B %d C %d D %d", c.id, n[0], n[1], n[2], n[3])
+	}
+}

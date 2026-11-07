@@ -1,0 +1,176 @@
+package zzdiff
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// A property test of my own: random texts made of 1 to 14 fragments of every family (ordinary text, SQL words, quotes, flags, operators, secrets of every
+// family, cards, markers, multi-byte and look-alike characters, long blanks). For each text: HEAD and f33a0b5 are idempotent (a fixed point), deterministic,
+// keep valid UTF-8 valid, and do not panic; and, for texts without a fragment of the changed rules, the two redactors give the same output.
+
+var proseBits = []string{"Create a helpdesk app.", "The user can't see other teams' data.", "Show the manager's dashboard", "list the orders", "for the owner's team", "Each customer is identified by email address.",
+	"Grant access to editors", "on Fridays", "to the report", "Alter the form", "with the label", "and a hint", "Machine learning scores leads", "the default login page", "the token is expired",
+	"a password field", "the secret question", "an API key page", "(see below)", "e.g.", "i.e.", "step 2", "v2", "2026-11-04", "12:30", "$5", "100%", "a/b", "x=1", "y: 2", "https://example.com/a?b=c"}
+
+var sqlHeadBits = []string{"create user", "CREATE USER", "Create User", "alter user", "ALTER ROLE", "create role", "create group", "create login", "create or replace user", "CREATE OR REPLACE USER",
+	"grant", "GRANT", "Grant"}
+var sqlClauseBits = []string{"identified by", "IDENTIFIED BY", "Identified By", "identified with mysql_native_password by", "password", "PASSWORD", "with password", "WITH LOGIN PASSWORD", "encrypted password",
+	"on db.* to", "ON orders TO", "with connection limit 5", "in role readers", "valid until 'infinity'", "login"}
+var quoteBits = []string{"'", "'", "'", `"`, `"`, "`", `\`, `\'`, `\"`, "$$", ";", " ; ", "--", "/*", "*/", ")", "(", ",", ".", ":", "=", "=>", ":=", "==", ", "}
+var cmdBits = []string{"curl -u", "curl --user", "sshpass -p", "mysql -p", "mysqldump -u root -p", "docker login -u bob -p", "docker login --password", "zip -P", "wget --password=", "gpg --passphrase",
+	"ldapsearch -w", "redis-cli -a", "redis-cli --pass", "mongo -p", "mongosh --password", "az login -p"}
+var netrcBits = []string{"machine", "machine host.example.com", "machine localhost", "login bob", "login", "password", "default login anon password", "default login", "default"}
+var opBits = []string{"password", "token", "secret", "api_key", "DB_PASSWORD", "dbPassword", "client_secret", "credentials", "passphrase", "pwd"}
+var connBits = []string{" = ", "=", ": ", ":", " is ", " was ", " are ", " := ", " => ", " == ", "', '", `": "`}
+var specBits = []string{"x509", "ed25519", "tls1.3", "RSA-2048", "AES-256", "sha256-bearer", "HMAC-SHA256", "8-or-more", "1-time", "ps1234567", "base123456", "64-character"}
+var blankBits = []string{" ", "  ", "\n", "\r\n", "\t", "\n\n", "", " \n "}
+
+func runeStr(cp int) string { return string(rune(cp)) }
+
+var oddBits = []string{runeStr(0xe9), runeStr(0x4e2d), runeStr(0x1f600), runeStr(0xa0), runeStr(0x455), runeStr(0xff53), runeStr(0x200d), runeStr(0xad), runeStr(0x2013), runeStr(0x3000),
+	"[REDACTED:password_arg]", "[REDACTED:token]", "[REDACTED:api_key]", "[REDACTED:card]", "[REDACTED:hex]", "[REDACTED:secret]"}
+
+type frag struct {
+	text    string
+	changed bool // belongs to a rule that the range changed
+}
+
+func pickS(r *rand.Rand, s []string) string { return s[r.Intn(len(s))] }
+
+func mixedFragment(r *rand.Rand, others []string) frag {
+	switch k := r.Intn(26); k {
+	case 0, 1:
+		return frag{pickS(r, proseBits), false}
+	case 2:
+		return frag{pickS(r, blankBits), false}
+	case 3:
+		return frag{strings.Repeat(" ", r.Intn(1100)), false}
+	case 4, 5, 6:
+		return frag{pickS(r, quoteBits), true}
+	case 7, 8:
+		return frag{pickS(r, sqlHeadBits), true}
+	case 9, 10:
+		return frag{pickS(r, sqlClauseBits), true}
+	case 11, 12, 13: // a secret of a random shape and length, bare or quoted
+		s := secretOf(r, shapeNames[r.Intn(len(shapeNames))], 6+r.Intn(20))
+		switch r.Intn(5) {
+		case 0:
+			return frag{"'" + s + "'", true}
+		case 1:
+			return frag{`"` + s + `"`, true}
+		case 2:
+			return frag{"E'" + s + "'", true}
+		case 3:
+			return frag{"$$" + s + "$$", true}
+		}
+		return frag{s, true}
+	case 14, 15:
+		return frag{pickS(r, cmdBits), true}
+	case 16:
+		return frag{pickS(r, netrcBits), true}
+	case 17, 18:
+		return frag{pickS(r, opBits) + pickS(r, connBits), true}
+	case 19:
+		return frag{pickS(r, specBits), true}
+	case 20, 21:
+		return frag{pickS(r, others), false}
+	case 22:
+		return frag{luhnNumber(r, pickS(r, []string{"4", "51", "34", "6011"}), []int{13, 15, 16, 19}[r.Intn(4)]), false}
+	case 23:
+		return frag{pickS(r, oddBits), false}
+	case 24:
+		n := 1 + r.Intn(6)
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&b, "%04d ", r.Intn(10000))
+		}
+		return frag{b.String(), false}
+	}
+	return frag{pickS(r, []string{"a", "b", "word", "x1", "Z9"}), false}
+}
+
+func TestZZMixedFragmentProperty(t *testing.T) {
+	n := 150000
+	if v := os.Getenv("ZZ_N"); v != "" {
+		fmt.Sscan(v, &n)
+	}
+	seed := "third/fuzz/mixed"
+	if v := os.Getenv("ZZ_SEED"); v != "" {
+		seed = v
+	}
+	r := rngOf(seed)
+	rr := &randSrc{r: r}
+	var others []string
+	for _, f := range otherFamilies(rr) {
+		others = append(others, f.secret)
+	}
+	type counters struct{ notFixed, nondet, badUTF8, panics int }
+	var oldC, newC counters
+	same, differ, differNoChanged := 0, 0, 0
+	var exNoChanged []string
+	safe := func(f func(string) (string, int), s string, c *counters) (out string, cnt int) {
+		defer func() {
+			if e := recover(); e != nil {
+				c.panics++
+			}
+		}()
+		return f(s)
+	}
+	for i := 0; i < n; i++ {
+		var b strings.Builder
+		changed := false
+		for k, parts := 0, 1+r.Intn(14); k < parts; k++ {
+			f := mixedFragment(r, others)
+			changed = changed || f.changed
+			b.WriteString(f.text)
+			if r.Intn(3) == 0 {
+				b.WriteString(pickS(r, blankBits))
+			}
+		}
+		text := b.String()
+		for pass, impl := range []struct {
+			f func(string) (string, int)
+			c *counters
+		}{{oldR, &oldC}, {newR, &newC}} {
+			out, _ := safe(impl.f, text, impl.c)
+			again, m := safe(impl.f, out, impl.c)
+			if again != out || m != 0 {
+				impl.c.notFixed++
+			}
+			if out2, _ := safe(impl.f, text, impl.c); out2 != out {
+				impl.c.nondet++
+			}
+			if utf8.ValidString(text) && !utf8.ValidString(out) {
+				impl.c.badUTF8++
+			}
+			_ = pass
+		}
+		o, _ := oldR(text)
+		h, _ := newR(text)
+		if o == h {
+			same++
+		} else {
+			differ++
+			if !changed {
+				differNoChanged++
+				if len(exNoChanged) < 5 {
+					exNoChanged = append(exNoChanged, text)
+				}
+			}
+		}
+	}
+	t.Logf("%d random texts (seed %q): f33a0b5 not-a-fixed-point=%d nondeterministic=%d invalid-UTF-8=%d panics=%d | HEAD not-a-fixed-point=%d nondeterministic=%d invalid-UTF-8=%d panics=%d",
+		n, seed, oldC.notFixed, oldC.nondet, oldC.badUTF8, oldC.panics, newC.notFixed, newC.nondet, newC.badUTF8, newC.panics)
+	t.Logf("outputs equal: %d, differ: %d, of which the text has no fragment of a changed rule: %d", same, differ, differNoChanged)
+	for _, e := range exNoChanged {
+		t.Logf("  differs without a changed-rule fragment: %q", e)
+	}
+	if newC.notFixed+newC.nondet+newC.badUTF8+newC.panics > 0 {
+		t.Errorf("HEAD violates a property")
+	}
+}

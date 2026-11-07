@@ -1,0 +1,122 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+)
+
+// Commands, .netrc entries and assignments: my own templates, each with the secret shapes, in wrappers.
+
+type tpl struct{ name, text string } // {S} is the secret, {A} and {B} are two generated words (a secret with an escaped quote between them)
+
+var cmdTemplates = []tpl{
+	{"curl -u user:S", "curl -u bob:{S} https://api.example.com/v1/orders"},
+	{"curl -u 'user:S'", "curl -u 'bob:{S}' https://api.example.com/v1/orders"},
+	{"curl -u \"user:S\"", "curl -u \"bob:{S}\" https://api.example.com/v1/orders"},
+	{"curl --user user:S", "curl --user bob:{S} https://api.example.com/v1/orders"},
+	{"curl --user=user:S", "curl --user=bob:{S} https://api.example.com/v1/orders"},
+	{"curl -ubob:S glued", "curl -v -ubob:{S} https://api.example.com/v1/orders"},
+	{"curl -H then -u", "curl -H 'Accept: application/json' -u bob:{S} https://api.example.com/v1/orders"},
+	{"sshpass -p S", "sshpass -p {S} ssh deploy@host uptime"},
+	{"sshpass -p 'S'", "sshpass -p '{S}' ssh deploy@host uptime"},
+	{"sshpass -p \"S\"", "sshpass -p \"{S}\" ssh deploy@host uptime"},
+	{"sshpass -pS glued", "sshpass -p{S} ssh deploy@host uptime"},
+	{"redis-cli -a S", "redis-cli -h cache -a {S} ping"},
+	{"redis-cli -a 'S'", "redis-cli -h cache -a '{S}' ping"},
+	{"redis-cli --pass S", "redis-cli -h cache --pass {S} ping"},
+	{"mongo -p S", "mongo --host db -u app -p {S} orders"},
+	{"mongosh --password S", "mongosh --host db -u app --password {S} orders"},
+	{"mongosh --password=S", "mongosh mongodb://db/orders --username app --password={S}"},
+	{"docker login -p S", "docker login -u bob -p {S} registry.example.com"},
+	{"docker login --password S", "docker login --username bob --password {S} registry.example.com"},
+	{"docker login -p 'S'", "docker login -u bob -p '{S}' registry.example.com"},
+	{"az login -p S", "az login -u bob@example.com -p {S}"},
+	{"az login --password=S", "az login --service-principal --password={S}"},
+	{"zip -P S", "zip -P {S} backup.zip data/"},
+	{"zip --password S", "zip --password {S} backup.zip data/"},
+	{"wget --password=S", "wget --user bob --password={S} https://files.example.com/a.zip"},
+	{"wget --http-password S", "wget --http-user bob --http-password {S} https://files.example.com/a.zip"},
+	{"mysql -pS glued", "mysql -u root -p{S} orders"},
+	{"mysql -p'S'", "mysql -u root -p'{S}' orders"},
+	{"mysqldump -pS", "mysqldump -u root -p{S} orders > a.sql"},
+	{"mysqladmin -pS", "mysqladmin -u root -p{S} status"},
+	{"gpg --passphrase S", "gpg --batch --passphrase {S} --decrypt backup.gpg"},
+	{"gpg --passphrase=S", "gpg --batch --passphrase={S} --decrypt backup.gpg"},
+	{"ldapsearch -w S", "ldapsearch -x -D cn=admin,dc=example -w {S} -b dc=example"},
+	{"escaped quote in 'A\\'B' (mysql)", "mysql -u root -p'{A}\\'{B}' orders"},
+	{"escaped quote in sshpass 'A\\'B'", "sshpass -p '{A}\\'{B}' ssh deploy@host"},
+	{"escaped dquote in \"A\\\"B\"", "docker login -u bob -p \"{A}\\\"{B}\" registry.example.com"},
+	{"trailing backslash 'S\\'", "sshpass -p '{S}\\' ssh deploy@host"},
+	{"two commands, S in the second", "curl -s https://h/x | sshpass -p {S} ssh deploy@host"},
+}
+
+var netrcTemplates = []tpl{
+	{"netrc machine HOST login U password S", "machine api.example.com login bob password {S}"},
+	{"netrc machine localhost login U password S", "machine localhost login bob password {S}"},
+	{"netrc machine HOST login U password 'S'", "machine api.example.com login bob password '{S}'"},
+	{"netrc machine HOST login U password \"S\"", "machine api.example.com login bob password \"{S}\""},
+	{"netrc 3 lines", "machine api.example.com\n  login bob\n  password {S}\n"},
+	{"netrc default login U password S (line start)", "default login anonymous password {S}"},
+	{"netrc default login U password S (indented, line 2)", "# credentials\n  default login anonymous password {S}"},
+	{"netrc machine HOST.dot password S (no login)", "machine api.example.com password {S}"},
+	{"netrc machine HOST.dot password 'S' (no login)", "machine api.example.com password '{S}'"},
+	{"netrc machine HOST.dot password \"S\" (no login)", "machine api.example.com password \"{S}\""},
+	{"netrc machine HOST password S (no dot, no login)", "machine localhost password {S}"},
+	{"netrc default password S (no login)", "default password {S}"},
+	{"netrc machine HOST login U password S, in a sentence", "Put this in the file: machine api.example.com login bob password {S} and save it."},
+	{"netrc default login U password S, mid-sentence", "Add the line default login anonymous password {S} to the file."},
+}
+
+func expand(tp, a, b, s string) string {
+	return strings.NewReplacer("{S}", s, "{A}", a, "{B}", b).Replace(tp)
+}
+
+var cmdWrappers = []struct{ name, pre, post string }{
+	{"plain", "", ""},
+	{"shell prompt", "$ ", ""},
+	{"prose before, after", "To do it run ", " and wait."},
+	{"fenced block", "```sh\n", "\n```"},
+	{"backslash continuation", "", " \\\n  --verbose"},
+	{"sh -c double quotes (no inner double quotes)", `sh -c "`, `"`},
+	{"JSON string", `{"command": "`, `"}`},
+	{"Dockerfile RUN", "RUN ", "\nCMD [\"app\"]"},
+	{"list item, then text", "- ", "\n- next item"},
+	{"after a pipe", "echo x | ", ""},
+	{"CRLF", "", "\r\nnext"},
+}
+
+func runTemplates(t *testing.T, name string, tpls []tpl, label string, wrappers bool) *tally {
+	tl := newTally(name)
+	sr := rngOf(label)
+	for _, tp := range tpls {
+		for _, w := range cmdWrappers {
+			if !wrappers && w.name != "plain" {
+				continue
+			}
+			for _, shape := range shapeNames {
+				for _, n := range []int{6, 10, 20} {
+					s := secretOf(sr, shape, n)
+					a, b := secretOf(sr, "lower", 6), secretOf(sr, "lower", 6)
+					text := w.pre + expand(tp.text, a, b, s) + w.post
+					if strings.Contains(w.pre, `"`) && strings.Contains(tp.text, `"`) {
+						continue // a double quote inside a double-quoted wrapper
+					}
+					if strings.Contains(tp.text, "{A}") {
+						tl.add(tp.name+" | "+w.name, text, a, b)
+					} else {
+						tl.add(tp.name+" | "+w.name+" | "+b2s(hasDigitOrSymbol(s), "digit/symbol", "no digit/symbol"), text, s)
+					}
+				}
+			}
+		}
+	}
+	return tl
+}
+
+func TestZZCommandDifferential(t *testing.T) {
+	runTemplates(t, "commands", cmdTemplates, "third/cmd/secrets", true).report(t.Logf, 80)
+}
+
+func TestZZNetrcDifferential(t *testing.T) {
+	runTemplates(t, ".netrc", netrcTemplates, "third/netrc/secrets", true).report(t.Logf, 80)
+}

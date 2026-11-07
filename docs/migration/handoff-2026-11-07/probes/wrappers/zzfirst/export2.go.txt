@@ -1,0 +1,5 @@
+package zzfirst
+
+func Plain(s string) (string, int) { return redactPlain(s) }
+
+func Statements(s string) (string, int) { n := 0; out := redactStatementPasswords(s, &n); return out, n }

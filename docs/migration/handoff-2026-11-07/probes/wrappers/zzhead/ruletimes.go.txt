@@ -1,0 +1,40 @@
+package zzhead
+
+import "time"
+
+// RuleTimes runs every rule of the table over every string, inner times, and returns the time of each (the rule's class and the sum of its time).
+func RuleTimes(set []string, inner int) ([]string, []time.Duration) {
+	names := make([]string, len(redactRules))
+	times := make([]time.Duration, len(redactRules))
+	for i, r := range redactRules {
+		names[i] = r.class
+	}
+	for k := 0; k < inner; k++ {
+		for _, s := range set {
+			for i, r := range redactRules {
+				n := 0
+				t0 := time.Now()
+				r.apply(s, &n)
+				times[i] += time.Since(t0)
+			}
+		}
+	}
+	return names, times
+}
+
+// AssignmentTime is the time of the assignment pass and of the long hex and base64 passes over every string.
+func AssignmentTime(set []string, inner int) (time.Duration, time.Duration) {
+	var a, b time.Duration
+	for k := 0; k < inner; k++ {
+		for _, s := range set {
+			t0 := time.Now()
+			assignment.ReplaceAllStringFunc(s, func(m string) string { return assignmentReplace(m) })
+			a += time.Since(t0)
+			t0 = time.Now()
+			longHex.ReplaceAllString(s, "x")
+			longBase64.ReplaceAllString(s, "x")
+			b += time.Since(t0)
+		}
+	}
+	return a, b
+}

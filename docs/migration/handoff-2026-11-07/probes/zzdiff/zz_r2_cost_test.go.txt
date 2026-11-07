@@ -1,0 +1,141 @@
+package zzdiff
+
+// R2 cost: the 27 shapes of R and eight more for the window, the PASSWORD shape and the GRANT target of the second form, at 12, 48, 192 and 768 KiB; A = f33a0b5, B = 05575d4, C = 45edf24
+// (or abd00d3 with R2_C=first). The best of RC_REPS repetitions is the figure; the spread of the 768 KiB repetitions says how noisy it is.
+
+import (
+	"fmt"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+func r2CostShapes() []costShape {
+	opts := strings.Repeat("opt ", 250) // 1,000 bytes
+	logins := strings.Repeat("login ", 150)
+	return []costShape{
+		{"S01 (create user x + 1,000 option bytes) x N, a hidden ';' at the end", around("it's ", "create user x "+opts, ";")},
+		{"S02 (create user x with + 150 login words + password 'abcd') x N: the old shape matches over ~1,000 bytes", rep("create user x with " + logins + "password 'abcd' ")},
+		{"S03 (grant a on b to c + 1,000 option bytes) x N: the target is found in each window", rep("grant a on b to c " + opts)},
+		{"S04 (grant + 190 'on x') x N: the target is never found, each window is full", rep("grant " + strings.Repeat("on x ", 190))},
+		{"S05 (create user x + 900 name bytes) x N: a long name token", rep("create user " + strings.Repeat("x", 900) + " ")},
+		{"S06 (alter user x password 'abcd' ) x N: many old-shape matches, no ';'", rep("alter user x password 'abcd' ")},
+		{"S07 (create user x it's with password 'abcd' valid until 'infinity'; ) x N", rep("create user x it's with password 'abcd' valid until 'infinity'; ")},
+		{"S08 (create role a + 160 login words + password 'abcd' ; ) x N, apostrophe first", around("it's ", "create role a "+logins+"password 'abcd' ; ", "")},
+	}
+}
+
+func TestR2Cost(t *testing.T) {
+	sizes := []int{12288, 49152, 196608, 786432}
+	reps := envInt("RC_REPS", 2)
+	only := strings.TrimSpace(envStr("RC_ONLY"))
+	cname := "C 45edf24"
+	if envStr("R2_C") == "first" {
+		cname = "C abd00d3"
+	}
+	fs := []struct {
+		name string
+		f    func(string) (string, int)
+	}{{"A f33a0b5", redA}, {"B 05575d4", redB}, {cname, redC}}
+	shapes := append(rcCostShapes(), r2CostShapes()...)
+	var flagged []string
+	worstUS := [3]float64{}
+	worstName := [3]string{}
+	var ratioMax [3]float64
+	var ratioMaxName [3]string
+	var spreads []float64
+	t.Logf("sizes %v bytes, best of %d repetitions, versions alternated inside each repetition; times in ms; ratio = time(4x size)/time(size); %d shapes", sizes, reps, len(shapes))
+	for _, sh := range shapes {
+		if only != "" && !strings.Contains(sh.name, only) {
+			continue
+		}
+		var best, worst [3][4]time.Duration
+		for si, size := range sizes {
+			text := sh.build(size)
+			for fi := range fs {
+				best[fi][si] = 1 << 62
+			}
+			for k := 0; k < reps; k++ {
+				for fi := range fs {
+					d := timeOnce(fs[fi].f, text)
+					if d < best[fi][si] {
+						best[fi][si] = d
+					}
+					if d > worst[fi][si] {
+						worst[fi][si] = d
+					}
+				}
+			}
+		}
+		line := fmt.Sprintf("%-96s", sh.name)
+		for fi := range fs {
+			parts := make([]string, len(sizes))
+			for si := range sizes {
+				parts[si] = fmt.Sprintf("%7.1f", float64(best[fi][si].Microseconds())/1000)
+			}
+			rat := make([]string, 0, 3)
+			for si := 1; si < len(sizes); si++ {
+				ratio := float64(best[fi][si]) / float64(best[fi][si-1])
+				if best[fi][si-1] > 3*time.Millisecond && ratio > ratioMax[fi] {
+					ratioMax[fi], ratioMaxName[fi] = ratio, fmt.Sprintf("%s (%d -> %d bytes)", sh.name, sizes[si-1], sizes[si])
+				}
+				if best[fi][si-1] > 3*time.Millisecond && ratio > 6 {
+					flagged = append(flagged, fmt.Sprintf("%s [%s] %d -> %d bytes: x%.2f", sh.name, fs[fi].name, sizes[si-1], sizes[si], ratio))
+				}
+				rat = append(rat, fmt.Sprintf("%.1f", ratio))
+			}
+			us := float64(best[fi][len(sizes)-1].Nanoseconds()) / 1000 / float64(sizes[len(sizes)-1])
+			if us > worstUS[fi] {
+				worstUS[fi], worstName[fi] = us, sh.name
+			}
+			line += fmt.Sprintf(" | %s: %s ms x%s %.2fus/B", string(fs[fi].name[0]), strings.Join(parts, " "), strings.Join(rat, "/"), us)
+		}
+		spread := float64(worst[2][3]) / float64(best[2][3])
+		spreads = append(spreads, spread)
+		t.Logf("%s  spreadC768=%.2f", line, spread)
+	}
+	for fi := range fs {
+		t.Logf("%s: worst us/B at 768 KiB = %.2f (%s); largest 4x ratio (judged above 3 ms) = %.2f (%s)", fs[fi].name, worstUS[fi], worstName[fi], ratioMax[fi], ratioMaxName[fi])
+	}
+	sort.Float64s(spreads)
+	if len(spreads) > 0 {
+		t.Logf("spread (worst/best of the repetitions at 768 KiB, C): min %.2f median %.2f max %.2f", spreads[0], spreads[len(spreads)/2], spreads[len(spreads)-1])
+	}
+	sort.Strings(flagged)
+	t.Logf("shapes with a 4x ratio above 6: %d", len(flagged))
+	for _, f := range flagged {
+		t.Logf("   FLAG %s", f)
+	}
+}
+
+// TestR2R11: the shape R11 ("create user it's " + 'u'@'%' identified by 'dddd',  x N + ";") at sizes that differ by a few bytes: whether the cut leaves the quotes odd or even decides whether the ";" ends
+// the statement, so whether the clauses are credited and a second pass of the table runs. Prints the time of B and C and the number of replacements.
+func TestR2R11(t *testing.T) {
+	sh := rcCostShapes()[10] // R11
+	if !strings.HasPrefix(sh.name, "R11") {
+		t.Fatalf("shape %q", sh.name)
+	}
+	for _, size := range []int{49152, 49153, 49154, 49155, 49156, 49158, 49160, 49164, 49170, 196608, 196610, 196614, 196620} {
+		text := sh.build(size)
+		var line string
+		for _, f := range []struct {
+			n string
+			f func(string) (string, int)
+		}{{"B", redB}, {"C", redC}} {
+			best := time.Duration(1 << 62)
+			var n int
+			for k := 0; k < 3; k++ {
+				runtime.GC()
+				t0 := time.Now()
+				_, n = f.f(text)
+				if d := time.Since(t0); d < best {
+					best = d
+				}
+			}
+			line += fmt.Sprintf("  %s: %6.1f ms, %d replacements", f.n, float64(best.Microseconds())/1000, n)
+		}
+		t.Logf("size %7d%s", size, line)
+	}
+}

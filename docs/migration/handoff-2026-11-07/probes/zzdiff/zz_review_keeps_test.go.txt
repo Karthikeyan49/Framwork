@@ -1,0 +1,73 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+)
+
+// The statement scan must replace the clause and nothing else: for every generated statement that HEAD redacts, the text before the clause and the text after the literal are unchanged,
+// and between them stands one marker (or the clause). Checked over the SQL generator's combinations.
+func TestZZStatementScanKeepsTheRest(t *testing.T) {
+	r := rngOf("third/keeps/dims")
+	sr := rngOf("third/keeps/secrets")
+	checked, redacted, bad := 0, 0, 0
+	for i := 0; i < 40000; i++ {
+		d := sqlDims{
+			verb: sqlVerbs[r.Intn(len(sqlVerbs))], headCase: []string{"upper", "lower", "title"}[r.Intn(3)], clauseCase: []string{"upper", "lower", "title"}[r.Intn(3)],
+			name: sqlNames[r.Intn(len(sqlNames))], extra: sqlExtras[r.Intn(len(sqlExtras))], clause: sqlClauses[r.Intn(len(sqlClauses))],
+			lit: sqlLits[r.Intn(len(sqlLits))], ending: sqlEndings[r.Intn(len(sqlEndings))], wrapper: sqlWrappers[r.Intn(len(sqlWrappers))],
+		}
+		if strings.HasPrefix(d.verb, "GRANT") {
+			d.clause = "IDENTIFIED BY"
+		}
+		if d.lit == "bare" && !strings.Contains(d.clause, "IDENTIFIED") {
+			continue
+		}
+		if d.lit == "bare" || d.lit == "$$S$$" && strings.Contains(d.clause, "IDENTIFIED") {
+			continue // a bare word is taken together with the punctuation that follows it (the same regular expression at f33a0b5)
+		}
+		if strings.Contains(d.ending, "IDENTIFIED") {
+			continue // a second clause is redacted too
+		}
+		secret := secretOf(sr, shapeNames[sr.Intn(len(shapeNames))], 12)
+		text, _, _ := d.build(secret)
+		out, n := newR(text)
+		checked++
+		if n == 0 || out == text {
+			continue
+		}
+		redacted++
+		// the clause starts at the keyword that the rule replaces
+		low := strings.ToLower(text)
+		key := "password"
+		if strings.Contains(strings.ToLower(d.clause), "identified") {
+			key = "identified"
+		}
+		at := strings.Index(low, key)
+		if at < 0 {
+			continue
+		}
+		// the text after the literal: the last occurrence of the secret ends the literal; what follows is the ending and the wrapper
+		end := strings.LastIndex(text, secret)
+		if end < 0 {
+			continue
+		}
+		after := text[end+len(secret):]
+		after = strings.TrimLeft(after, "'\"$\\") // the closing delimiter of the literal belongs to the clause
+		before := text[:at]
+		if !strings.HasPrefix(out, before) {
+			bad++
+			if bad <= 5 {
+				t.Errorf("text before the clause changed: %q -> %q", strings.ReplaceAll(text, secret, "<S>"), strings.ReplaceAll(out, secret, "<S>"))
+			}
+			continue
+		}
+		if !strings.HasSuffix(out, after) {
+			bad++
+			if bad <= 5 {
+				t.Errorf("text after the literal changed: %q -> %q", strings.ReplaceAll(text, secret, "<S>"), strings.ReplaceAll(out, secret, "<S>"))
+			}
+		}
+	}
+	t.Logf("%d statements generated, %d redacted by HEAD; text before the clause or after the literal changed: %d", checked, redacted, bad)
+}

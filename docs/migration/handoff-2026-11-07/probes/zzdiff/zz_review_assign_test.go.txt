@@ -1,0 +1,153 @@
+package zzdiff
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+var assignNames = []string{"password", "passwd", "pwd", "secret", "token", "api_key", "client_secret", "passphrase", "DB_PASSWORD", "dbPassword", "SECRET_KEY_BASE", "access_token"}
+
+// ops: how the name meets its value. {N} name, {V} value (already quoted or not).
+var assignForms = []tpl{
+	{"=", "{N}={V}"},
+	{" = ", "{N} = {V}"},
+	{": (prose)", "{N}: {V}"},
+	{"is (prose)", "The {N} is {V}."},
+	{"was (prose)", "the {N} was {V} and"},
+	{":= (declaration)", "{N} := {V}"},
+	{"=> (hash rocket)", "'{N}' => {V},"},
+	{"== (comparison)", "if {N} == {V} {"},
+	{"== (comparison, at the end of a line)", "assert {N} == {V}"},
+	{"quoted key", "\"{N}\": {V}"},
+	{"quoted key single", "'{N}': {V}"},
+	{"call, define", "define('{N}', {V});"},
+	{"call, set", "config.set(\"{N}\", {V})"},
+	{"subscript", "os.environ[\"{N}\"] = {V}"},
+}
+
+func quoteForms(s string) map[string]string {
+	return map[string]string{"bare": s, "single": "'" + s + "'", "double": `"` + s + `"`}
+}
+
+func TestZZAssignmentDifferential(t *testing.T) {
+	sr := rngOf("third/assign/secrets")
+	tl := newTally("assignment connectors")
+	for _, f := range assignForms {
+		for _, name := range assignNames {
+			for _, shape := range shapeNames {
+				for _, n := range []int{6, 12, 24} {
+					s := secretOf(sr, shape, n)
+					for qn, v := range quoteForms(s) {
+						text := strings.NewReplacer("{N}", name, "{V}", v).Replace(f.text)
+						tl.add("connector "+f.name+" | value "+qn+" | "+b2s(hasDigitOrSymbol(s), "digit/symbol", "no digit/symbol"), text, s)
+					}
+				}
+			}
+		}
+	}
+	tl.report(t.Logf, 120)
+}
+
+// The closed list of formats of the "is" connector: values spelled like an entry of it, in the widened shape of HEAD (a prefix, up to seven digits or dots).
+var specPrefixes = []string{"sha", "aes", "rsa", "md", "hmac", "des", "ecdsa", "eddsa", "rs", "hs", "es", "ps", "bcrypt", "scrypt", "argon", "pbkdf", "blake", "base", "utf", "ascii",
+	"iso", "rfc", "fips", "pkcs", "oauth", "oidc", "saml", "jwt", "jws", "jwe", "totp", "hotp", "2fa", "mfa", "sso", "tls", "ssl", "ldap", "ntlm", "x509", "ed25519", "ed448", "curve25519"}
+
+func TestZZProseSpecificationDifferential(t *testing.T) {
+	sr := rngOf("third/spec/digits")
+	type row struct{ prefix, tail, value string }
+	connectors := []string{"The password is %s.", "the admin password is %s and it rotates", "The token is %s", "The secret was %s"}
+	var regress, gain, both []row
+	total := 0
+	for _, p := range specPrefixes {
+		for _, sep := range []string{"", "-"} {
+			// tails: n digits (0..9), dotted forms, and the suffixes of the closed list
+			var tails []string
+			for n := 0; n <= 9; n++ {
+				tails = append(tails, string(fill(sr, n, digitSet)))
+			}
+			tails = append(tails, "1.2", "1.2.3", "3.0.1", "12.34.56", "1.2.3.4.5", "1.23456", "...", "1.", ".5")
+			for _, suffix := range []string{"", "-" + string(fill(sr, 3, digitSet)), "-sha256", "-sha-512", "-bearer", "-signed", "-based"} {
+				for _, tail := range tails {
+					v := p + sep + tail + suffix
+					for _, c := range connectors {
+						text := fmt.Sprintf(c, v)
+						o, _ := oldR(text)
+						h, _ := newR(text)
+						oldKept, headKept := strings.Contains(o, v), strings.Contains(h, v)
+						total++
+						switch {
+						case !oldKept && headKept:
+							regress = append(regress, row{p, sep + tail + suffix, v})
+						case oldKept && !headKept:
+							gain = append(gain, row{p, sep + tail + suffix, v})
+						case oldKept && headKept:
+							both = append(both, row{p, sep + tail + suffix, v})
+						}
+					}
+				}
+			}
+		}
+	}
+	t.Logf("spec-shaped values x connectors: %d texts; kept by both=%d; f33a0b5 redacted & HEAD keeps (REGRESSION)=%d; f33a0b5 kept & HEAD redacts=%d", total, len(both), len(regress), len(gain))
+	// group the regressions by the number of digit/dot characters after the prefix and the suffix kind
+	groups := map[string]int{}
+	ex := map[string]string{}
+	for _, r := range regress {
+		tail := strings.TrimLeft(r.tail, "-")
+		suffix := ""
+		if i := strings.IndexAny(tail, "-"); i >= 0 {
+			suffix = tail[i:]
+			tail = tail[:i]
+		}
+		digits := 0
+		dots := 0
+		for _, c := range tail {
+			if c == '.' {
+				dots++
+			} else {
+				digits++
+			}
+		}
+		k := fmt.Sprintf("tail has %d digit(s) and %d dot(s) | suffix kind: %s", digits, dots, suffixKind(suffix))
+		groups[k]++
+		if _, ok := ex[k]; !ok {
+			ex[k] = "prefix=" + r.prefix + " shape=<prefix>" + shapeOf(r.tail)
+		}
+	}
+	for _, k := range sortedKeys(groups) {
+		t.Logf("  REGRESSION %4d  %s   e.g. %s", groups[k], k, ex[k])
+	}
+	byPrefix := map[string]int{}
+	for _, r := range regress {
+		byPrefix[r.prefix]++
+	}
+	t.Logf("  prefixes with at least one regression: %d of %d", len(byPrefix), len(specPrefixes))
+}
+
+func shapeOf(tail string) string {
+	var b strings.Builder
+	for _, c := range tail {
+		switch {
+		case c >= '0' && c <= '9':
+			b.WriteByte('d')
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+func suffixKind(s string) string {
+	switch {
+	case s == "":
+		return "none"
+	case strings.HasPrefix(s, "-sha"):
+		return "-sha<digits>"
+	case s == "-bearer":
+		return "-bearer"
+	case len(s) > 1 && s[1] >= '0' && s[1] <= '9':
+		return "-<digits>"
+	}
+	return s
+}

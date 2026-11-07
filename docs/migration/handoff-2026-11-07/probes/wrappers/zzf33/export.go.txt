@@ -1,0 +1,3 @@
+package zzf33
+
+func Redact(s string) (string, int) { return redactText(s) }

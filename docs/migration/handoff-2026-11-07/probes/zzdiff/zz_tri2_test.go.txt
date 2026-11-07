@@ -1,0 +1,13 @@
+package zzdiff
+
+import "testing"
+
+// Residual (b) of the integrator's facts: an apostrophe in a role name, options after the PASSWORD literal.
+func TestZZTriResidualB(t *testing.T) {
+	runCases(t, "residual (b): apostrophe in the name, options after PASSWORD", []tcase{
+		{"b1 user o'brien, VALID UNTIL after PASSWORD", "create user o'brien with password '{S}' valid until 'infinity';"},
+		{"b2 role o'brien, LOGIN PASSWORD then CONNECTION LIMIT", "create role o'brien login password '{S}' connection limit 5;"},
+		{"b3 role o'brien, PASSWORD last, ';' next", "create role o'brien login password '{S}';"},
+		{"b4 user o'brien IDENTIFIED BY, options after", "create user o'brien identified by '{S}' password expire;"},
+	}, "tri/resb", 12)
+}

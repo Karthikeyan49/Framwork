@@ -1,0 +1,27 @@
+package zzdiff
+
+import (
+	"strings"
+	"testing"
+)
+
+// The first remaining monotone violation of the second form, rebuilt with generated values.
+func TestZZMono2(t *testing.T) {
+	r := rngOf("mono2")
+	for _, shape := range []string{"letters", "alnum"} {
+		s1, s2, s3 := secretOf(r, "letters", 12), secretOf(r, shape, 12), secretOf(r, "letters", 12)
+		bs := "\x5c"
+		text := "Grant the owner's team read access, then run: - run: alter USER " + bs + `"app` + bs + `" (please grant access) IDENTIFIED with mysql_native_password by '` + s1 + bs + `' login password '` + s2 + `' valid until 'infinity';` + "\n" +
+			"create or replace user bob COMMENT 'A;B' identified WITH MYSQL_NATIVE_PASSWORD BY 'x" + bs + `'` + s3 + `' ;` + "\nselect 1;"
+		ob, _ := redB(text)
+		oc, _ := redC(text)
+		oa, _ := redA(text)
+		show := func(n, s string) string { return strings.NewReplacer(s1, "<S1>", s2, "<S2>", s3, "<S3>").Replace(s) }
+		t.Logf("shape of S2=%s: leaks S1/S2/S3  A: %v/%v/%v   B: %v/%v/%v   C: %v/%v/%v", shape,
+			strings.Contains(oa, s1), strings.Contains(oa, s2), strings.Contains(oa, s3),
+			strings.Contains(ob, s1), strings.Contains(ob, s2), strings.Contains(ob, s3),
+			strings.Contains(oc, s1), strings.Contains(oc, s2), strings.Contains(oc, s3))
+		t.Logf("B output: %q", show("B", ob))
+		t.Logf("C output: %q", show("C", oc))
+	}
+}

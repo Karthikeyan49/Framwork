@@ -1,0 +1,53 @@
+fix(ai): the redactor restores what f33a0b5 read as bounded evidence for quoted literals, and covers a clause that runs over the next to its end (second form of TH-01 and TH-09; TR-01 to TR-03)
+
+The first form of the fix for TH-01 (abd00d3) was checked by an independent re-check, which found (drafts of agent R, reproduced here on abd00d3):
+TR-01 (HIGH) it was not monotone: an IDENTIFIED BY literal that ends in a backslash is read to the opening quote of the next literal, its match runs over
+the start of a following PASSWORD clause, and the edit assembly dropped the second edit although its value lies beyond the first match, so a value
+that 05575d4 redacted leaked (41 of 155,850 and 18 of 62,394 generated secrets in two runs); TR-02 (MEDIUM) any ";" after a quoted label counted, which destroyed ordinary
+sentences that neither f33a0b5 nor 05575d4 destroyed (16 of 16 words in each of 12 of the 29 templates of the re-check's price table; 1,865 of 100,000 sentences of its mixture);
+TR-03 (MEDIUM) a quoted identifier of a JSON, Python or shell string with an option after the PASSWORD literal still leaked.
+
+The second form changes the evidence from "a ';' follows" to "f33a0b5 read this clause in a statement that a ';' ends", which is additive and bounded:
+- the edits of a statement are assembled as a union: an edit that begins inside the one before it extends the marker already written to its end;
+- for each head the statement that f33a0b5 read is rebuilt (the first ';' whatever the quotes, the next head, 1,000 bytes after the head; a GRANT after its
+  ON ... TO target, none without one); a quoted literal in it is evidence for an IDENTIFIED BY clause (f33a0b5 read it after any words) and for a
+  PASSWORD literal only where f33a0b5's own shape matches it (directly after the name and the option words); a bare word is never helped; nothing existing
+  is changed, so this evidence cannot remove a redaction that 05575d4 makes in the same pass;
+- the capitals of a statement come from the first head or the nearest head before the clause (TH-09), as in the first form.
+A third approach was measured and removed before this commit: making the escaped quotes of a JSON or shell string open no quote in the scan of the
+statement end. It cured TR-03 and changed which texts 05575d4 redacted by the luck of a miscounted quote: 1,004 monotone violations in 100,000 texts.
+
+What the form was built to be, and what a second independent check (R2) found it to be:
+- no new destruction against f33a0b5, except the capitals rule (a shouted label after a shouted heading, which 05575d4 has too) and the head CREATE OR REPLACE USER|ROLE|GROUP|LOGIN,
+  which f33a0b5 did not have and for which the evidence is new: "Create or replace user records for the manager's team, a label identified by 'hint'; add a link" is kept by f33a0b5 and by 05575d4 and
+  destroyed here (672 of 86,016 texts of R2's grid of ordinary sentences, all with that head, none with another);
+- monotone against 05575d4 in one pass, and measured across the passes of the table: not exact, because a marker replaces the quotes of the clause it covers, the next pass sees another quote parity, and
+  05575d4 redacts some values only by what its first pass left in the text (two heads or fewer, with or without a backslash). The violations: 2 of 155,850 and 2 of 62,394 secrets of the first re-check's generator, 7 of 89,675 and
+  6 of 134,504 of R2's, against 11,376 and 16,678 that the tree redacts and 05575d4 leaks; not removable by construction (the operator is not monotone in the text, even for 05575d4 itself);
+- the contract (whatever f33a0b5 redacted in a statement that a ';' ends, the tree redacts) is a design rule with a measured violation rate: 325 of 12,750 (303 quoted literals and 22 bare words) and 133 of 5,169
+  (125 and 8) of the secrets that f33a0b5 redacts and the tree leaks, 0.21% of the generated secrets; the families are an IDENTIFIED BY literal that ends in a backslash and swallows the next clause (88 and 5 of the 125 with
+  the OR REPLACE family), a CREATE OR REPLACE head that cuts the window of the head before it (21 and 5), and a literal that holds a head word and the keyword of the next clause (11); both predicates (the integrator's and R2's) agree.
+
+Measured (scratch packages of f33a0b5, 05575d4 and this tree; the figures and logs are in the integrator's notes):
+- the third review's SQL generator (296,384 statements around generated passwords): regressions against f33a0b5 that ADR104 item 16 does not name 7,290 -> 0;
+  all regressions 31,030 -> 23,740 (the named classes); gains 76,618 -> 77,263;
+- the first re-check's generator (100,000 texts, 155,850 secrets; and 40,000 texts, 62,394 secrets): secrets that 05575d4 redacted and the tree leaks 41 and 18 (first
+  form) -> 2 and 2 (second form), texts that 05575d4 changed and the tree leaves unchanged 0; R2 reproduced both runs (12,750 / 25,284 / 2 / 40,185 / 0 / 3 and 5,169 / 10,223 / 2 / 16,081 / 0 / 1) and traced the four;
+- ordinary text: the re-check's mixture of 100,000 sentences destroyed 1,865 -> 177 by the tree and by neither older form (all of one kind: a shouted
+  heading before a shouted PASSWORD label, the capitals rule that 05575d4 has); the 29 templates of the price table 0 except that one; the third review's near misses, requests,
+  sentences and windows are unchanged;
+- idempotence at 200,000 runs with the new fragments, and 100,000 texts through three redactors (fixed point, determinism, UTF-8, panics): no violation.
+
+Tests: TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon (24 statements that must be redacted, 23 texts that must stay as
+written), TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth (7), TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse (5 and 2),
+TestRedactionOfAQuotedPasswordOfLettersWhereTheFormBeforeReadItAndNotBeyond (the edges of the window: 7 statements, 2 texts that stay, a second literal that stays, 2 exact outputs), three new shapes in TestStatementScanIsLinear, ten fragments in the idempotence property. Against the product code of 05575d4 the first test leaks 23 of 24,
+the second 6 of 7, the third 4 of 5; against abd00d3 the first leaks 5 of 24 and changes 14 of the 23 texts that must stay, the second leaks 7 of 7.
+Negative controls, each run and restored (git checkout, git diff --quiet), none failing to compile: 17 mutants of the new code (the window evidence removed
+or widened for either clause, not cut at the next head, not bounded to 1,000 bytes, a ';' inside the literal counted, a GRANT without its target taken for a
+statement, the first head's window only, the union removed or shortened, a bare word helped, the wrong group of the old shape, the capitals variants), all killed; R2's 25 more: 14 killed
+by the tests of the form, 11 survived (N02, N03, N04, N06, N07, N09, N11, N13, N14, N16, N24: the 1,000 bytes, a clause where a GRANT target ends, a clause before it, a nested edit, two edits that touch, a
+double quoted literal, GROUP and LOGIN, a long literal, a second PASSWORD literal); N03 and N24 are equivalent (a head holds no ';' and no target; a clause that is read has a head before it) and the
+test of the edges kills the other nine. gofmt: the map of TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth was not aligned (make check would have failed); formatted.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WeE8nbfq7KzFRguv23DL7L
