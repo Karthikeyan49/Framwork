@@ -5,7 +5,7 @@ Reviewer worktree: `/home/user/recheck`, branch `review/takeover-third-recheck`,
 `redact_shapes_test.go` +2; `git diff --numstat`). `git diff 05575d4 45edf24 -- internal/ai/redact.go` touches only the new regular expression, `sqlCredential`, the constant `sqlLegacyReach`
 and `redactStatement`: the text of `sqlStatementEnd`, `clauseEnds`, `sqlLiteral`, `firstWord` and `shouted` is byte-identical at both revisions (sha256 of each function), and so is `redact_fold.go`.
 Read first: `AGENTS.md`, `CLAUDE.md`, the third review ([TAKEOVER_THIRD_INDEPENDENT_REVIEW.md](TAKEOVER_THIRD_INDEPENDENT_REVIEW.md), TH-01 to TH-08), ADR104 item 16 a and b, the integrator's facts for each
-form (not in the tree), and the drafts and notes of the first re-check agent (R), which was lost to a container restart before it reported and whose figures are re-measured here, not copied.
+form (the [first](../migration/handoff-2026-11-07/state/AGENT_FACTS.md) and [AGENT_FACTS_v2.md](../migration/handoff-2026-11-07/state/AGENT_FACTS_v2.md)), and the drafts and notes of the first re-check agent (R), which was lost to a container restart before it reported and whose figures are re-measured here, not copied.
 
 Written by a reviewer that did not write either form of the fix. It changed no product code, test or ADR: every probe was an untracked file or scratch package of this worktree
 (`internal/zzf33` = `f33a0b5`, `internal/zzprev` = `05575d4`, `internal/zzfirst` = `abd00d3`, `internal/zzhead` = `45edf24`, each the two files `redact.go` and `redact_fold.go` of that revision with `package ai`
@@ -22,20 +22,20 @@ Host: 4 cores, 16 GB, Go 1.27.3 through `./scripts/go.sh` (`GOTOOLCHAIN=local`);
 
 ## Verdict
 
-**`abd00d3` (the first form): FAIL** (one HIGH, two MEDIUM, two LOW; superseded by the second form, which answers TR-01 to TR-03). **`45edf24` (the second form): PASS WITH FINDINGS. No HIGH, no MEDIUM, RS-01 to RS-03 and the test gaps LOW.** Every figure of the integrator's facts that I rely on
-was re-measured and agrees (the generators' tables, the 325 and 133 violations of the contract, the price table, the counts of the shipped tests against the older product code, the idempotence and the whole package under `-race`); what the facts do not say right is the breadth of two residuals
-(RS-01: the class of non-monotone texts needs neither a backslash nor three statements; RS-02: the head `CREATE OR REPLACE USER` destroys ordinary text that `f33a0b5` kept), and what the tests do not pin is listed under "Negative controls" (11 of my 25 mutants survive, four of them real gaps). The code can be pushed
-once the documents say what RS-01 to RS-03 say.
+The December documentation round checked the committed evidence without re-running the probes. Some measurements are NOT RUN in this round because their logs were not committed. The NOT RUN list records the commands. The verdict applies to the pinned code and does not cover the final-head gate.
+
+**`abd00d3` (the first form): FAIL** (one HIGH, two MEDIUM, two LOW; superseded by the second form, which answers TR-01 to TR-03). **`45edf24` (the second form): PASS WITH FINDINGS. No HIGH, no MEDIUM, RS-01 to RS-03 and the test gaps LOW.** R2 reproduced the generator tables, the 325 and 133 contract violations, the price table and the test counts against the older code. The race and idempotence results are in row 6. R2 widened the description of two residuals
+(RS-01: the class of non-monotone texts needs neither a backslash nor three statements; RS-02: the head `CREATE OR REPLACE USER` destroys ordinary text that `f33a0b5` kept), and what the tests do not pin is listed under "Negative controls" (11 of my 25 mutants survive, four of them real gaps). The final-head gate, secret scan and fast-forward push remain owner-only.
 
 | # | check (second form) | result | one line |
 |---|---|---|---|
-| 1 | monotone: the change only adds redaction | PASS WITH FINDINGS | single pass: by construction (the edit set only grows, the union covers more); across the passes of `settled`: R's generator, 100,000 and 40,000 texts: 2 and 2 violations, exactly the facts' figures, all four traced; my generators: 7 in 89,675 and 6 in 134,504 secrets (RS-01); `05575d4` changed and the tree unchanged: 0 in all; PENDING-EXH |
-| 2 | no new destruction against `f33a0b5` | PASS WITH FINDINGS | R's price table: 0 in every template except Q19 (16, named); PENDING-MIX; my grid of 86,016 ordinary texts: 0 for every head except `create or replace user` (672, RS-02); PENDING-PROSE |
+| 1 | monotone: the change only adds redaction | PASS WITH FINDINGS | single pass: by construction (the edit set only grows, the union covers more); across the passes of `settled`: R's generator, 100,000 and 40,000 texts: 2 and 2 violations, exactly the facts' figures, all four traced; my generators: 7 in 89,675 and 6 in 134,504 secrets (RS-01); `05575d4` changed and the tree unchanged: 0 in all; small-grammar enumeration is listed under NOT RUN |
+| 2 | no new destruction against `f33a0b5` | PASS WITH FINDINGS | R's price table: 0 in every template except Q19 (16, named); mixture (100,000 sentences): 1,865 newly changed by F and 177 by C ([NOTES2.md](../migration/handoff-2026-11-07/state/recheck-R2/NOTES2.md), 08:05); my grid of 86,016 ordinary texts: 0 for every head except `create or replace user` (672, RS-02); prose B and C both exited 0 ([queue_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue_r2.status)); see item 6 for the committed corpus summary |
 | 3 | the contract (what `f33a0b5` redacted in a `;`-ended statement) | PASS WITH FINDINGS | my own predicate gives 325 of 12,750 (run1) and 133 of 5,169 (run3): the integrator's numbers; families: a clause match that swallows the next clause (a backslash before a quote, or a literal that holds a head word and the next keyword), an OR REPLACE head that cuts the window (RS-03); 0.69% of the secrets of my generator |
 | 4 | cost of the new code (a window of at most 1,000 bytes per head, a binary search per clause) | PASS | 35 shapes at 12 KiB to 768 KiB (R's 27 and eight of mine), three versions, two repetitions: linear; worst 2.81 microseconds per byte (`05575d4` 2.79, `f33a0b5` 2.86); the tree costs 0.93 to 1.16 times `05575d4`; no shape above 6x for 4x the size except R11 (9.17), which is a measurement artifact that `05575d4` shows too (9.44); spread 1.00 to 1.21 |
 | 5 | the tests pin the new code | PASS WITH FINDINGS | 17 of the integrator's 17 mutants killed; of my 25, 14 killed and 11 survived (4 real gaps: nested edits, a double quoted old shape, `group` and `login` heads, a literal of more than 20 characters; the others equivalent or on unnatural texts); the new tests fail against the older product code with the facts' counts |
-| 6 | whole package under `-race`, idempotence at 200,000, the linear test under `-race` | PENDING-RACEROW |
-| 7 | the diff read for defects (index arithmetic, `windowFrom[i] = len(span) + 1`, `h[1]`, `to`, `loc`, bytes and runes, empty span, a span that ends inside a head, `to < h[1]`) | PASS | no defect found by reading (section "Attacks that held"); no panic in any generated text, any cut text or the exhaustive enumeration |
+| 6 | whole package under `-race`, idempotence at 200,000, the linear test under `-race` | PASS | whole package: 389.140 s ([NOTES2.md](../migration/handoff-2026-11-07/state/recheck-R2/NOTES2.md), heavy run 1); idempotence at 200,000 iterations and the linear race test: exit 0 ([queue_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue_r2.status)). The integrator independently recorded 61.5 s for idempotence ([AGENT_FACTS_v2.md](../migration/handoff-2026-11-07/state/AGENT_FACTS_v2.md)). |
+| 7 | the diff read for defects (index arithmetic, `windowFrom[i] = len(span) + 1`, `h[1]`, `to`, `loc`, bytes and runes, empty span, a span that ends inside a head, `to < h[1]`) | PASS | no defect found by reading (section "Attacks that held"); no panic in the recorded generated and cut-text runs |
 | 8 | `sqlStatementEnd` and `clauseEnds` are byte-identical to `05575d4` | PASS | sha256 of the text of each function at `05575d4` and `45edf24`; `redact_fold.go` identical |
 
 | # | check (first form, `abd00d3`) | result | one line |
@@ -96,7 +96,7 @@ price that `create or replace user x with the owner's use identified by '<S>';` 
 
 ### RS-03 (LOW) statements of the facts and comments that the tree and the measurements do not back (second form)
 
-1. "(c) ... in a text with three or more statements ... an `IDENTIFIED BY` literal that ends in a backslash ... a clause of an EARLIER statement": see RS-01 (a text of two statements, no backslash, a later statement).
+1. "(c) ... in a text with three or more statements ... an `IDENTIFIED BY` literal that ends in a backslash ... a clause of an EARLIER statement": see RS-01 (two heads or fewer, no backslash required, and a later credited clause in run1).
 2. The comment at `redact.go:266-267` and the contract "it destroys no text that `f33a0b5` kept": RS-02.
 3. The contract of the change ("whatever `f33a0b5` redacted in a statement that a `;` ends, the tree redacts"): the facts say that it is a design rule with a measured rate; **my predicate agrees with the integrator's number exactly**
    (`TestR2ContractOnRC`, written without sight of the integrator's: R's generator, run1: 303 quoted and 22 bare, 325 of 12,750 of 155,850 secrets; run3: 125 and 8, 133 of 5,169 of 62,394), and gives the families of the minimal
@@ -104,10 +104,10 @@ price that `create or replace user x with the owner's use identified by '<S>';` 
    because it contains a head word and the keyword of the next clause (`grant identified by 'create user identified by '<S>' ;`: the first clause lies before the first head that the gate accepts, so it is skipped, and its match still runs to the
    opening quote of the second). On my own generator (`TestR2Gen`, no noise, 89,675 secrets) 618 quoted and 137 bare of 7,093 secrets that A redacts and C leaks, 0.69% of the secrets (families of the 618: backslash 284, backslash and OR REPLACE
    106, OR REPLACE 218, other 10); with noise 932 and 215 of 134,504. Every one of them is in the families of the facts' residual (h) or the "long tail" they name; no family outside it was found by 190,000 texts of two generators.
-4. "The second form was not re-run on these corpora (repository prose, near misses, 199 requests, 43 sentences, windows): re-run them": re-run here (section "Attacks that held", item 6).
+4. "The second form was not re-run on these corpora (repository prose, near misses, 199 requests, 43 sentences, windows): re-run them": both second re-check commands exited 0 ([queue_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue_r2.status)); see "Attacks that held", item 6.
 5. The facts' first-form row "first form, not shipped" of the first table: no longer in the tree, not re-run (NOT RUN, neither claim nor refutation).
 
-PENDING-FINDINGS-2
+The separate generator run that removes all backslashes is listed under NOT RUN. The backslash-free counterexample and measured rates in RS-01 come from the earlier recorded runs.
 
 ### The first form (`abd00d3`), findings of the first re-check agent re-verified; superseded by the second form, which answers TR-01 to TR-03
 
@@ -130,7 +130,7 @@ characters; cell `A B F` per value, `.` redacted, `L` leaks):
 The output of the first row is `create user a [REDACTED:password_arg]<T>';`: the marker covers `identified by '<U>\' password '` and the value that follows is whole. The generator finds it unaided: **41 of 155,850 secrets in 100,000 texts**
 (`RC_N=100000 RC_LABEL=recheck/run1`: A redacts and F leaks 10,992; A redacts and B leaks 25,284; B redacts and F leaks 41, 39 of them one group, an `IDENTIFIED BY` literal that ends in a backslash and a later `PASSWORD` literal with a digit or
 a symbol; A leaks and F redacts 43,786; `count(F) < count(B)` in 1 text; 0 not a fixed point, 0 non-deterministic, 0 invalid UTF-8, 0 panics; the same figures as R's and as the facts' table); R's figure for run3 (18 of 62,394) is
-RETOTAL-RUN3. The last two rows show that the defect is older (the capitals evidence and a visible `;` already drop the second edit); the first form widened its reach to every hidden `;` and falsified the sentence of its facts.
+recorded in [AGENT_FACTS_v2.md](../migration/handoff-2026-11-07/state/AGENT_FACTS_v2.md); see NOT RUN for the second re-check command. The last two rows show that the defect is older (the capitals evidence and a visible `;` already drop the second edit); the first form widened its reach to every hidden `;` and falsified the sentence of its facts.
 Impact: a credential with a digit or a symbol that the previous tree redacted reaches the provider request. Ranking: HIGH under the rule that the first re-check was given ("any text that `05575d4` redacted and the fix leaks"); under the wording of this
 brief ("in a common context") it is borderline, because the trigger is an escape-aware literal or `IDENTIFIED BY PASSWORD '<value>'` in a statement whose `;` a quote hides. I keep HIGH: the facts claimed monotonicity by construction, the value that leaks has a digit
 (the shape that every version redacts elsewhere), and the row with the bare word `password` is a statement of ordinary shape. **Answered by the second form** (the union `at = max(at, e[1])`; rows 1 to 4 and 6 are redacted, `TestR2Monotone` u1 to u9).
@@ -169,22 +169,22 @@ checked in "Negative controls" below.
 
 ## Attacks that held
 
-Each line is an executed probe unless it says "read". Second form (`45edf24`) unless it says otherwise.
+These entries describe the earlier work on `45edf24` unless they name another revision. The sources distinguish the reviewer checks from integrator measurements.
 
 1. **The scan is unchanged** (read, with the hash of each function): `git diff -U0 05575d4 45edf24 -- internal/ai/redact.go` has nine hunks (the new regular expression, `sqlCredential`, the constant, `redactStatement`); the text of `sqlStatementEnd`, `clauseEnds`, `sqlLiteral`, `firstWord` and `shouted` has the same sha256 at both revisions; `redact_fold.go` is
    identical. The scan change that the facts record as tried and rejected is not in the tree.
-2. **Whole package under the race detector**: `./scripts/go.sh test -race -count=1 ./internal/ai` PASS, `ok ... internal/ai 389.140s` (6 min 42 s with the build; the host was idle at the start). PENDING-RACE2
+2. **Whole package under the race detector**: `./scripts/go.sh test -race -count=1 ./internal/ai` PASS, `ok ... internal/ai 389.140s` (6 min 42 s with the build; the host was idle at the start). Source: [NOTES2.md](../migration/handoff-2026-11-07/state/recheck-R2/NOTES2.md), heavy run 1. The raw log was not committed.
 3. **R's generator reproduces the facts' table exactly** (`TestRCSecretsDifferential`, 155,850 and 62,394 secrets): second form, run1: A redacts and C leaks 12,750, A redacts and B leaks 25,284, B redacts and C leaks **2**, A leaks and C redacts 40,185, B changed and C unchanged 0, `count(C) < count(B)` in 3 texts; run3: 5,169 / 10,223 / **2** / 16,081 / 0 / 1; first form, run1: 10,992 / 25,284 / **41** / 43,786 / 0 / 1.
    Fixed point, determinism, valid UTF-8 and no panic: 0 violations in every run (R's, and mine: 100,000 texts of `TestR2Gen` with up to three noise characters). The four violations of the second form were traced pass by pass (`TestR2Trace`): the facts' mechanism is right (RS-01 corrects its reach and its direction).
 4. **The contract, with my own predicate** (`TestR2ContractOnRC`, `r2A33Window` written from the code of `f33a0b5`, not from the integrator's probe): run1 303 quoted + 22 bare = **325** of 12,750; run3 125 + 8 = **133** of 5,169: the integrator's numbers. Families of the minimal texts in RS-03; on my generator 0.69% of the secrets, all in the families of the facts' residual (h).
 5. **The shipped new tests fail against the older product code with the facts' counts** (scratch copies of `internal/ai` with `redact.go` of `05575d4` and `abd00d3`; section "Negative controls").
 6. **Ordinary text.** R's price table (`TestRCOrdinaryPrice`, 16 words per template): new destruction 0 in every template except Q19 (16, the capitals rule that the facts name); P1 to P5, Q1, Q3 to Q7, Q9, Q13 to Q17, Q21 kept by all three; P6, P8, Q8, Q10, Q11, Q22 destroyed by A and C and kept by B (restored by design: `f33a0b5` read an `IDENTIFIED BY` clause after any words); P2, Q1b, Q18, Q20 are 0 / 16 / 16 (TH-02, unchanged).
-   R's mixture (100,000 sentences): destroyed A 8,684, B 11,945, **C 13,678**; destroyed by C and by neither A nor B **177** (the facts: 177), restored 1,556, destroyed by B and kept by C 0; PENDING-MIXNEW. My grid (`TestR2OrdinaryGrid`, 86,016 texts: the near misses that the brief names, a `;` anywhere after a quoted word that follows `identified by` within 1,000 bytes of a head,
+   R's mixture (100,000 sentences): destroyed A 8,684, B 11,945, **C 13,678**; destroyed by C and by neither A nor B **177** (the facts: 177), restored 1,556, destroyed by B and kept by C 0; [NOTES2.md](../migration/handoff-2026-11-07/state/recheck-R2/NOTES2.md) (08:05) records 25 groups covering 67 of the 177, each with a shouted heading. The classification of all 177 is listed under NOT RUN. My grid (`TestR2OrdinaryGrid`, 86,016 texts: the near misses that the brief names, a `;` anywhere after a quoted word that follows `identified by` within 1,000 bytes of a head,
    a `GRANT` sentence without `ON ... TO` (0 / 0 / 0), a bare word followed by a quote and a `;` (B = C), the old shape of `PASSWORD` with prose words between the name and the keyword (B = C), a `;` inside a later literal): C destroys nothing that both A and B keep except for the head "create or replace user" (RS-02); 3,744 texts that both B and C destroy, C removes more of
-   (the union: `identified by password '<w>'`). PENDING-PROSE
+   (the union: `identified by password '<w>'`). [queue_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue_r2.status) records exit 0 for both prose runs. [ADR104 item 17 j](../adr/104-m14-ai-builder-and-intent-capture.md) records 29,568 near misses, 199 requests, 43 sentences (30 kept, 13 destroyed), nine format sentences (eight kept), and 4,000- and 16,000-byte windows, with the repository line scan differing on two ADR104 lines. The raw prose logs were not committed.
 7. **TH-01 and its neighbours** (`TestRCTH01Rows`, `TestRCPasswordGrid`, `TestR2ContractFamilies`, 8 shapes of a 12-character value): rows 1 to 11 (with 4b, 4c and row 8, a literal that ends in a backslash) are redacted for every shape of letters; controls 12 to 14 hold; row 15 and H1g (lower case, no `;`, no closing quote: the named class) leak; H1a to H1c and H1h, S2, S3, S5 and the quoted-identifier family
    (`psql -c`, JSON, Python with `\"app\"` or `o'brien` and an option after the literal: 5|0|5 in every cell that has a `;` after the literal) are redacted; S1 leaks in `f33a0b5` too; b1 to b4 are redacted. The monotone cases m2, m3, m4, o1 (alnum), o4 to o6, m7 are redacted (u1 to u9).
-8. **Fixed point, determinism, UTF-8, panics** over generated and cut texts: PENDING-PROP
+8. **Fixed point, determinism, UTF-8, panics** over generated and cut texts: the integrator recorded 100,000 texts through the three redactors with zero fixed-point, determinism, UTF-8 or panic failures ([AGENT_FACTS_v2.md](../migration/handoff-2026-11-07/state/AGENT_FACTS_v2.md)). The R2 property command exited 0 ([queue_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue_r2.status)); its raw log was not committed.
 9. **Cost** (35 shapes at 12 KiB, 48 KiB, 192 KiB and 768 KiB: the 27 of R and eight of mine for the window, the old shape and the `GRANT` target; `f33a0b5`, `05575d4`, `45edf24` alternated inside each of two repetitions): **linear**. The worst cost per byte at 768 KiB is 2.86 microseconds for `f33a0b5` (ordinary prose), 2.79 for `05575d4` and 2.81 for `45edf24` (`apostrophe + (grant a on b to c identified by 'abcd' ) x N`); the tree costs 0.93 to 1.16 times `05575d4` at 768 KiB (median 1.01; the 1.16 is S02, 150 option words
    before a `password` literal that the old-shape expression reads in every window of about 1,000 bytes: 955 ms against 820 ms) and 0.49 to 2.37 times `f33a0b5`. Of 105 steps of 4x judged (the smaller time above 3 ms) the largest for the tree is 9.17 on R11 ("one statement of many users, hidden `;`"), which `05575d4` has too (9.44): **a measurement artifact of the shape, not a cost** (`TestR2R11`: the texts of 49,152, 49,153, 49,154, 49,155 and 49,160 bytes
    cost 97 to 101 ms with 1,637 replacements, those of 49,156, 49,158 and 49,170 bytes 46 to 48 ms with none, because the cut leaves the quotes odd or even, so the final `;` ends the statement or not and a second pass of the table runs or not; at 196,608 bytes 187 ms with none, at 196,610 bytes 390 ms with 6,553; within each class 4x the size costs 4.0x). Next largest for the tree: 5.81 (R17, 12 KiB to 48 KiB), 5.13, 4.88.
@@ -192,9 +192,9 @@ Each line is an executed probe unless it says "read". Second form (`45edf24`) un
 10. **The diff read for defects**: the three arrays `windowFrom`, `windowSemicolon`, `legacyPassword` are indexed by head, as `heads`; `windowFrom[i] = len(span) + 1` is never reached by a clause (`loc[0] < len(span)`), so a `GRANT` with no target has no window and nothing is read past the array; `loc` of `sqlGrantTarget` and `sub[2]` of the old shape are relative to `h[0]` and are
     added to it, `j` of `IndexByte` is relative to `h[1]` and is added to it; `to = min(len(span), h[1]+1000)` and, with a next head, `min(to, heads[i+1][0])` are never below `h[1]` because heads do not overlap; `windowed` returns before it reads `windowFrom[i]` when `i < 0`, and `headsBefore(loc[0]) <= len(heads)`; `shoutedClause` reads `heads[0]` only when `len(heads) != 0` and `heads[before-1]` only when `before > 0`
     (a clause never begins at a head, so `before >= 1`); the empty span has no head and no edit and returns itself; a span ends at a `;` or at the end of the text, and a head holds no `;`, so no span ends inside a head; windows are cut at byte offsets, a cut inside a rune gives the regular expressions an invalid byte that counts as one character, `IndexByte` ignores it, and a clause must end before an ASCII `;`, so no clause or marker begins or ends inside a rune (no invalid UTF-8 in any run).
-    The union: `e[1] <= len(span)` and `at = max(at, e[1])` never moves back, so `span[at:]` is valid; the sort key `a[0] - b[0]` cannot overflow. No defect found. The exhaustive enumeration (PENDING-EXH2) and the generated texts agree: no panic.
+    The union: `e[1] <= len(span)` and `at = max(at, e[1])` never moves back, so `span[at:]` is valid; the sort key `a[0] - b[0]` cannot overflow. No defect found. The recorded generated and cut-text runs reported no panic. The small-grammar enumeration is listed under NOT RUN.
 
-PENDING-HELD-MORE
+11. **Third review SQL differential on the second form.** The integrator recorded 296,384 texts, 23,740 regressions against A, 77,263 gains and zero regressions outside the named classes ([AGENT_FACTS_v2.md](../migration/handoff-2026-11-07/state/AGENT_FACTS_v2.md)). The queued R2 repeat is listed under NOT RUN.
 
 ## Negative controls
 
@@ -213,7 +213,7 @@ file was restored with `git checkout -- internal/ai/redact.go` and the restore p
 | **N03** | the window runs to the end of the next head | **survived** | equivalent by reading (a head holds no `;`, the old shape and the `GRANT` target cannot end inside a head) |
 | **N04** | a `GRANT` window starts at the head instead of after its target | **survived** | a gap on an unnatural text (a clause between `grant` and its `on ... to`) |
 | **N06** | `loc[0] > windowFrom[i]` | **survived** | equivalent for a head with a name; differs only for `grant ... to identified by '<S>'` with no name after `to ` |
-| **N07** | the union: `at = e[1]` instead of `max(at, e[1])` | **survived** | **a real gap**: a NESTED edit (a `PASSWORD` literal inside a double quoted `IDENTIFIED BY` literal, `TestR2Monotone` u5, u6) moves `at` back and the tail of the outer literal is written again after the marker (shown on a scratch copy: PENDING-N07); the shipped overlap test has overlaps and no nesting |
+| **N07** | the union: `at = e[1]` instead of `max(at, e[1])` | survived at `45edf24`, **killed at `6f67287`** | `TestRedactionOfAQuotedPasswordOfLettersWhereTheFormBeforeReadItAndNotBeyond` covers a nested edit, where moving the end backward writes the outer tail after the marker. [R2_INTERIM.md](../migration/handoff-2026-11-07/state/R2_INTERIM.md) records the kill. `state/v3/mut_v3_run1.log` was not committed. |
 | **N09** | the union also for an edit that begins where the previous ends (`<=`) | **survived** | a gap on adjacent clauses (`identified by '<U>'password '<S>'`, u7): one marker instead of two, nothing leaks |
 | **N11** | the double quoted literal removed from the old shape | **survived** | **a gap**: `alter role` with a stray quote before it and `password "<S>"` is redacted by `f33a0b5` and the tree and leaks under the mutant (`TestR2ContractFamilies` c19); no test has a double quoted `PASSWORD` in the old shape |
 | **N13** | `group` and `login` removed from the head words of the old shape | **survived** | a gap: no test has `create group ... password '<S>'` or `alter login` with a hidden `;` |
@@ -221,17 +221,34 @@ file was restored with `git checkout -- internal/ai/redact.go` and the restore p
 | **N16** | any `PASSWORD` literal of a statement whose head has the old shape is credited | **survived** | a gap: no test keeps a second `PASSWORD` literal or a label after the old-shape literal ("Create user bob with password 'abcd' and a password 'hint' field; ...") |
 | **N24** | a clause with no head before it is accepted (`i < 0`) | **survived** | equivalent (every clause lies after a head) |
 
-PENDING-MUTDIFF
+The integrator later recorded that the test added by `6f67287` killed nine of the original survivors, including N07, and argued that N03 and N24 were equivalent ([R2_INTERIM.md](../migration/handoff-2026-11-07/state/R2_INTERIM.md)). The generated mutant differential is listed under NOT RUN.
 
 **Positive control** (the second form against the first form's tests): not applicable; the shipped new tests were run against the product code of `05575d4` and of `abd00d3` (scratch copies of `internal/ai` with that `redact.go`): against `05575d4` 23 of the 24 statements of the first test leak, 6 of the 7 overlap cases leak, 4 of the 5
 statements of the capitals test leak and none of the texts that must stay is changed; against `abd00d3` 5 of the 24 leak, 14 of the 23 texts that must stay are changed, all 7 overlap cases leak and the capitals test passes: **the same numbers as the facts**.
 
 ## NOT RUN
 
+The following measurements are not reproduced in this round. In the commands, `$B` is the matching scratch test binary named in the cited queue script. The [handoff index](../migration/handoff-2026-11-07/README.md) describes the probe setup.
+
+- **Small-grammar enumeration (both forms)**, not reproduced in this round: the log was not committed; re-run the four commands from [queue3_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue3_r2.sh).
+
+  ```sh
+  R2_EX_ALPHA=core R2_EX_LEN=5 GOMAXPROCS=1 $B -test.run 'TestR2Exhaustive$' -test.v
+  R2_EX_ALPHA=caps R2_EX_LEN=5 GOMAXPROCS=1 $B -test.run 'TestR2Exhaustive$' -test.v
+  R2_EX_ALPHA=small R2_EX_LEN=7 GOMAXPROCS=1 $B -test.run 'TestR2Exhaustive$' -test.v
+  R2_C=first R2_EX_ALPHA=core R2_EX_LEN=5 GOMAXPROCS=1 $B -test.run 'TestR2Exhaustive$' -test.v
+  ```
+
+- **Generator with all backslashes removed**, not reproduced in this round: the log was not committed; re-run `R2_NOBS=1 R2_N=50000 R2_LABEL=r2/nobs1 R2_NOISE=3 R2_SHRINK=200 GOMAXPROCS=2 $B -test.run 'TestR2Gen$' -test.v` (from [queue2_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue2_r2.sh)). [queue2_r2.status](../migration/handoff-2026-11-07/state/recheck-R2/queue2_r2.status) records only the start.
+- **First form, generator run3**, not reproduced in this round: the log was not committed; re-run `R2_C=first RC_N=40000 RC_LABEL=recheck/run3 RC_DIMS=1 RC_GROUPS=40 GOMAXPROCS=2 $B -test.run 'TestRCSecretsDifferential$' -test.v` (from [queue2_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue2_r2.sh)).
+- **Full mixture classification**, not reproduced in this round: the log was not committed; re-run `GOMAXPROCS=1 $B -test.run 'TestR2MixtureNew$' -test.v` (from [queue5_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue5_r2.sh)).
+- **Generated mutant differential**, not reproduced in this round: the log was not committed; re-run `R2_N=40000 GOMAXPROCS=1 $B -test.run 'TestR2MutantDiff$' -test.v` (from [queue4_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue4_r2.sh), with scratch mutants from `mkmut.py`).
+- **R2 repeat of the third review SQL differential**, not reproduced in this round: the log was not committed; re-run `ZZ_COMBOS=40000 GOMAXPROCS=1 $B -test.run 'TestZZSQLDifferential$' -test.v` (from [queue6_r2.sh](../migration/handoff-2026-11-07/state/recheck-R2/queue6_r2.sh)).
+
 - **The gate** (`make check`, the unit step, the integration suite on the disposable database, the browsers, the fuzz step, the outage step) and every other package of the repository: the gate agent's, on `gate/third`; no database was touched. Of the unit step only the package `internal/ai` was run, once, under `-race`.
-- A native fuzz run (`go test -fuzz=FuzzRedactText`): not run; its seed corpus runs inside the package tests, and the generators of this file (about 240,000 generated texts, cut at random bytes in part, plus the exhaustive enumeration) stand in for it.
-- R's mutation analysis of the first form (48 mutants, section TR-05) and R's figure for the first form's run3 (18 of 62,394, RETOTAL-RUN3-NOTE): read, not re-run, unless the text says "re-measured".
-- The third review's SQL differential on the first form (90 unnamed regressions of `abd00d3`, reproduced by R, not by me); on the second form it was run (see "Attacks that held").
+- A native fuzz run (`go test -fuzz=FuzzRedactText`): not run; its seed corpus runs inside the package tests, and the recorded generators exercised generated and cut texts.
+- R's mutation analysis of the first form (48 mutants, section TR-05) was read in the original re-check and was not repeated.
+- The second re-check did not repeat the third review's SQL differential on the first form. The [first re-check](../migration/handoff-2026-11-07/state/recheck-R/part5_held.md) recorded 90 unnamed regressions. Item 11 records the integrator result on the second form.
 - The first form's mixture variant and the "scan change tried" rows of the facts' table (`v2c_*`): the code is not in the tree; not run.
 - The third review's other differentials (the 77,760-context generator, the commands, `.netrc`, assignment and format families): they test code that neither form changed (`git diff 05575d4 45edf24 -- internal/ai/redact.go` touches only the statement scan); not run.
 - Whether any SQL dialect has a password that ends in a backslash inside an `IDENTIFIED BY` literal (the facts say it was not verified): not verified here either (no dialect documentation was consulted and no database was run); the double quoted form `IDENTIFIED BY "<S>\"` that the generator produces is read by the tree's escape-aware literal as an escaped quote.
@@ -242,22 +259,21 @@ Environment for every Go command: `export GOTOOLCHAIN=local GOPATH=/home/user/Fr
 
 ```
 ./scripts/go.sh test -race -count=1 ./internal/ai                                      # whole package under the race detector: ok ... internal/ai 389.140s
-REDACT_PROPERTY_RUNS=200000 ./scripts/go.sh test -count=1 -run TestRedactionIsIdempotentOnMixedFragments -v ./internal/ai     # RETOTAL-IDEM
-./scripts/go.sh test -race -count=1 -run TestStatementScanIsLinear -v ./internal/ai     # RETOTAL-LINEAR
+REDACT_PROPERTY_RUNS=200000 GOMAXPROCS=2 ./scripts/go.sh test -count=1 -run TestRedactionIsIdempotentOnMixedFragments -v ./internal/ai
+./scripts/go.sh test -race -count=1 -run 'TestStatementScanIsLinear' -v ./internal/ai
 ./scripts/go.sh test -c -o <bin> ./internal/zzdiff                                      # the probe binary, then:
 RC_N=100000 RC_LABEL=recheck/run1 <bin> -test.run 'TestRCSecretsDifferential$' -test.v  # R's generator, second form; R2_C=first for abd00d3
 RC_N=40000 RC_LABEL=recheck/run3 RC_DIMS=1 RC_GROUPS=40 <bin> -test.run 'TestRCSecretsDifferential$' -test.v
 RC_N=100000 RC_LABEL=recheck/run1 <bin> -test.run 'TestR2ContractOnRC$' -test.v         # my predicate on R's generator (and label recheck/run3, RC_N=40000)
 R2_N=60000 R2_LABEL=r2/run1 R2_SHRINK=400 <bin> -test.run 'TestR2Gen$' -test.v          # my generator with noise (R2_NOISE=3 by default)
 R2_N=40000 R2_LABEL=r2/clean1 R2_NOISE=0 R2_SHRINK=100000 <bin> -test.run 'TestR2Gen$' -test.v
-R2_NOBS=1 R2_N=60000 R2_LABEL=r2/nobs1 <bin> -test.run 'TestR2Gen$' -test.v             # no backslash anywhere in the texts
-R2_EX_ALPHA=core R2_EX_LEN=5 <bin> -test.run 'TestR2Exhaustive$' -test.v                # exhaustive small grammar (alphabets core, caps, small)
 <bin> -test.run 'TestR2Monotone$|TestR2ContractFamilies$|TestR2OrdinaryGrid$' -test.v
 <bin> -test.run 'TestRCMonotoneRepro$|TestRCOverlap$|TestRCOrdinaryPrice$|TestRCPasswordGrid$|TestRCTH01Rows$|TestRCNewTestRows$|TestRCHashForm$' -test.v   # R2_C=first for abd00d3
 RC_REPS=2 <bin> -test.run 'TestR2Cost$' -test.v                                         # 35 shapes, 4 sizes, A B C
-<bin> -test.run 'TestRCOrdinaryMixture$' -test.v ; RC_PN=100000 RC_LABEL=r2/prop1 <bin> -test.run 'TestRCProperty$' -test.v
-ZZ_NEW=prev <bin> -test.run 'TestZZProseDifferential|TestZZNearMissesByTemplate|TestZZRepositoryProse|TestZZRepositoryWindows|TestZZClaim43|TestZZPasswordLiteralAtADistance|TestZZNetrcPossessive|TestZZDecimalSizes|TestZZSpecWidening' -test.v   # and without ZZ_NEW
-ZZ_COMBOS=40000 GOMAXPROCS=1 <bin> -test.run 'TestZZSQLDifferential$' -test.v
+GOMAXPROCS=2 <bin> -test.run 'TestRCOrdinaryMixture$' -test.v
+R2_C=first GOMAXPROCS=2 <bin> -test.run 'TestRCOrdinaryMixture$' -test.v
+RC_PN=100000 RC_LABEL=r2/prop1 RC_VERS=ABC GOMAXPROCS=2 <bin> -test.run 'TestRCProperty$' -test.v
+ZZ_NEW=prev GOMAXPROCS=2 <bin> -test.run 'TestZZProseDifferential|TestZZNearMissesByTemplate|TestZZRepositoryProse|TestZZRepositoryWindows|TestZZClaim43|TestZZPasswordLiteralAtADistance|TestZZNetrcPossessive|TestZZDecimalSizes|TestZZSpecWidening' -test.v   # repeat with only GOMAXPROCS=2 for C
 python3 mut_r2.py                                                                       # 42 mutants, restore proven after each
 ./scripts/go.sh test -count=1 -run '^(TestRedactionOfAQuotedPasswordOfLettersWhereAnotherQuoteHidesTheSemicolon|TestRedactionOfTwoClausesThatOverlapCoversTheValueOfBoth|TestRedactionOfAShoutedStatementAfterAHeadWordOfTheProse)$' -v ./internal/zzaiB   # and zzaiF
 ```
