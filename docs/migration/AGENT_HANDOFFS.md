@@ -432,7 +432,7 @@ Not done, for the owner to decide or to schedule: everything of the entries abov
 named classes of item 16 a and a clause beyond 1,000 bytes from its head or beyond the next head, a `PASSWORD` literal outside `f33a0b5`'s shape in a statement whose `;` a quote hides, the second-pass accident, a label destroyed again as at `f33a0b5`, the capitals rule's wider false positives, the or-replace head exception, and the contract's measured
 violations. The [second independent re-check](../verification/TAKEOVER_THIRD_FIX_RECHECK.md) records `45edf24` PASS WITH FINDINGS (three LOW; some measurements NOT RUN: logs not committed).
 
-## 2 December 2026 — Redactor documentation handoff
+## FROM documents (handoff finish) TO the owner — 2 December 2026 (UTC): the documents of the 7 November handoff finished, gate not run
 
 Finished FW-001, section 4 step 2 of the November handoff. The [second independent re-check](../verification/TAKEOVER_THIRD_FIX_RECHECK.md) records `abd00d3` FAIL and `45edf24` PASS WITH FINDINGS, with three LOW findings and some measurements NOT RUN because their logs were not committed. The 13 live re-check placeholders now point to that report. The historical handoff index, resume prompt and template briefs now refer to the resolved status or name the old placeholders in prose.
 
