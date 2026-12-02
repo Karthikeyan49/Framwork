@@ -434,10 +434,23 @@ violations. The [second independent re-check](../verification/TAKEOVER_THIRD_FIX
 
 ## FROM documents (handoff finish) TO the owner — 2 December 2026 (UTC): the documents of the 7 November handoff finished, gate not run
 
-Finished FW-001, section 4 step 2 of the November handoff. The [second independent re-check](../verification/TAKEOVER_THIRD_FIX_RECHECK.md) records `abd00d3` FAIL and `45edf24` PASS WITH FINDINGS, with three LOW findings and some measurements NOT RUN because their logs were not committed. The 13 live re-check placeholders now point to that report. The historical handoff index, resume prompt and template briefs now refer to the resolved status or name the old placeholders in prose.
+Finished FW-001, section 4 step 2 of the November handoff. The [second independent re-check](../verification/TAKEOVER_THIRD_FIX_RECHECK.md) records `abd00d3` FAIL and `45edf24` PASS WITH FINDINGS, with three LOW findings and some measurements NOT RUN because their logs were not committed. The 13 live re-check placeholders now point to that report. The archived folder `handoff-2026-11-07/` is left exactly as written on 7 November (its resume prompt and index still describe the markers as open); this entry supersedes them.
 
 RS-01 now describes redaction preservation within one pass and the wider second-pass quote-parity class. It occurs with two heads or fewer and without a backslash. The traced clause can be earlier or later. RS-02 documents both exceptions to the ordinary-text invariant, the widened capitals rule and the or-replace head family. RS-03 records the independent contract counts and the clause-swallowing family, and corrects the old statements that the archived probe sources were missing. The report cites the recorded N07 kill in `6f67287` and the test name because the raw mutation log was not committed. [R2 interim record](handoff-2026-11-07/state/R2_INTERIM.md)
 
 EXH and EXH2 (small-grammar enumeration), FINDINGS-2 (generator with all backslashes removed), MIXNEW (classification of all 177 newly changed mixture texts), HELD-MORE (R2 repeat of the third-review SQL differential) and MUTDIFF (generated mutant comparison) went to NOT RUN. The committed queue files contain their commands but lack the result logs. The original first-form run3 count remains attributed to the first re-check. Its queued R2 repeat is also NOT RUN. The report records committed summaries or exit codes for the remaining markers and distinguishes them from raw log output. [R2 notes](handoff-2026-11-07/state/recheck-R2/NOTES2.md) [Queue status](handoff-2026-11-07/state/recheck-R2/queue_r2.status)
 
-The [integration plan](LINE_INTEGRATION_PLAN.md) still has one gate placeholder. Gate not run: pending a host with Go 1.27.3 and Docker. Section 4 steps 3 and 4 remain with the owner: run the gate on the final head, scan that revision range for secrets, check ancestry and push the two authorized branches as fast-forwards. This round ran no Go tests and made no commits or pushes.
+The [integration plan](LINE_INTEGRATION_PLAN.md) still has one gate placeholder: the full gate has not run (it needs Docker, which this host cannot run yet). Section 4 steps 3 and 4 remain with the owner: run the gate on the final head, scan that revision range for secrets, check ancestry and push the two authorized branches as fast-forwards. No push was made.
+
+**Partial local run, not the gate** (2 December 2026, Windows 11 host, Go 1.27.3 through `./scripts/go.sh`, modules from the public proxy checked by `go mod verify`, code head `6f67287`; the commits after it change documents only):
+
+| step | result |
+|---|---|
+| `go build ./...` | PASS |
+| `./scripts/check-format.sh`, `go vet` of `GO_PACKAGES`, `go vet -tags=integration,performance ./tests/integration`, `go mod verify` | PASS |
+| `node scripts/verify-docs.mjs` | PASS (84 architecture, 43 V3 checksums) |
+| unit tests of `GO_PACKAGES` with `GOFLAGS=-count=1`, **without `-race`** (no C compiler on the host) | 29 packages PASS; `internal/ai` FAIL only in `TestLoadProviderConfigLimits`, `TestLoadProviderConfigScripted`, `TestHTTPProviderCredentialIsReadPerCallAndNeverRetained`, each failing 3 of 3 re-runs for platform reasons (POSIX absolute paths, group-read and symlink checks: R-006 of the Kynetropo reconcile log, the same three as at `be6ec7c`); `internal/ai` with those three skipped PASS; the 39 redactor tests (`-run Redact`) PASS |
+| `npm run lint`, `npm run typecheck`, `node --test scripts/*.test.mjs`, `npm test` | NOT RUN (no `node_modules` installed in this checkout) |
+| integration with `-race`, `make test-e2e`, `make test-signin-e2e`, fuzz, `make test-event-outage` | NOT RUN (Docker, Chromium, `-race`) |
+
+This round made two local documentation commits on `fw/handoff-finish` and pushed nothing.
