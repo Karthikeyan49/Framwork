@@ -1,6 +1,6 @@
 # M18 performance and scale implementation report
 
-3 December 2026, branch `fw/m18`, base `344274a`. Linux measurements,
+3 December 2026, branch `fw/m18`, base `b7b278f`. Linux measurements,
 PostgreSQL plan execution and capacity acceptance are **NOT RUN**.
 [ADR078](../adr/078-m18-performance-and-scale.md)
 
