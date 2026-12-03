@@ -50,7 +50,7 @@ func TestSecurityAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			db := sql.OpenDB(securityIdentityDB{"owner", securityTenant})
+			db := sql.OpenDB(securityIdentityDB{role: "owner", tenant: securityTenant})
 			t.Cleanup(func() { _ = db.Close() })
 			auth, engine, journal := &securityCountingAuth{auth: verifier}, &securityPolicy{}, &securityAudit{}
 			api := API{DB: db, Auth: auth, Policy: engine, Audit: journal, Traffic: gate}

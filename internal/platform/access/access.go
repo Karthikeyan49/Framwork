@@ -690,6 +690,7 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		action, resource = erpAction, "erp"
 	}
 	appID := ""
+	sensitiveExportPath := exportPathHasCredentials(r)
 	if resource == "preview" || resource == "metadata" {
 		appID = r.PathValue("app")
 		if len(appID) > 160 || !metadataAppID.MatchString(appID) {
@@ -700,15 +701,31 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			evidence.Resource = resource
 			return denied(400, "invalid_application", "Invalid application selection"), evidence, nil
 		}
-		evidence.State.MetadataApp = appID
+		if !sensitiveExportPath {
+			evidence.State.MetadataApp = appID
+		}
 	}
-	d := enforce(a.Policy.Decide(ctx, policy.Subject{User: u, Access: access}, action, policy.Resource{TenantID: access.TenantID(), Type: resource, AppID: appID}, policyContext))
+	subject := policy.Subject{User: u, Access: access}
+	target := policy.Resource{TenantID: access.TenantID(), Type: resource, AppID: appID}
+	d := enforce(a.Policy.Decide(ctx, subject, action, target, policyContext))
+	if d.Allow && u.IsServicePrincipal() {
+		if required := serviceERPReadActions[r.Pattern]; required != "" {
+			if permission := enforce(a.Policy.Decide(ctx, subject, required, target, policyContext)); !permission.Allow {
+				action, d = required, permission
+			}
+		}
+	}
 	evidence.TenantID = access.TenantID()
 	evidence.Action = action
 	evidence.Resource = resource
 	recordDecision(d)
 	if !d.Allow {
 		return forbidden, evidence, nil
+	}
+	if sensitiveExportPath {
+		evidence.Action += ".rejected"
+		evidence.Allow = false
+		return refuseSensitiveExport(), evidence, nil
 	}
 	if resource == "role" {
 		result, err := a.role(ctx, tx, r, access, &evidence)

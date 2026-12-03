@@ -87,11 +87,13 @@ ledgers in application metadata today and cannot prove balance, period closing o
 7. **Governed application path.** Kynetropo's metadata packs call the typed engine instead of re-implementing
    it: an interactive workflow step calls the posting/movement routes as the acting person; unattended work
    (R-016 outcomes run by schedulers, tools, agents) uses an ADR070 service principal whose allow-list holds
-   one of three exact **pack grants** — `(erp.accounting, entity.journal, post)` for journal create/post/
-   reverse/read, `(erp.inventory, entity.movement, create)` for movements and stock, `(erp.inventory,
-   entity.reservation, create)` for reservations and stock. The grant only narrows: the principal's live role
-   must still hold `accounting.post` / `inventory.move`. Settings, chart, periods, items, locations, reports
-   and the ADR074 administration stay unreachable for principals. Callers pass a `source` reference to their
+   an exact **pack grant**. `(erp.accounting, entity.journal, post)` allows journal creation (including
+   `post: true`), posting a draft, and GET of a single journal for replay readback. `(erp.inventory,
+   entity.movement, create)` allows movement creation and GET of a single movement. `(erp.inventory,
+   entity.reservation, create)` allows reservation creation and release. The principal's live role must
+   hold `accounting.post` or `inventory.move` as applicable, plus the corresponding read action for each
+   point GET. All other ERP routes require a human with live authority, including reversals, journal lists,
+   reports, settings, accounts, periods and the stock overview. Callers pass a `source` reference to their
    record; `erp.*` sources are reserved for the engines. **AI** has no route to these tables: valuation
    policy and account mappings are configuration under `*.manage`; anything an AI drafts must be applied
    through the same validated routes and can never bypass the engine or the database checks.

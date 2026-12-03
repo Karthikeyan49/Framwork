@@ -47,6 +47,33 @@ func securityRoutes() []securityRoute {
 	add(tenantRoot, "metadata.read", "metadata", 0, false, "GET /metadata/{app}/versions", "GET /metadata/{app}/versions/{revision}")
 	add(tenantRoot, "metadata.compile", "metadata", 0, false, "GET /metadata/{app}/versions/{revision}/compile")
 	add(tenantRoot, "metadata.write", "metadata", 2, false, "POST /metadata/{app}/versions")
+	add(tenantRoot, "metadata.read", "metadata", 0, false, "GET /metadata/{app}/versions/{revision}/dictionary")
+	add(tenantRoot, "bundles.export", "metadata", 2, false, "GET /metadata/{app}/versions/{revision}/bundle")
+	add(tenantRoot, "bundles.import", "metadata", 2, false, "POST /metadata/{app}/imports")
+	const erp = tenantRoot + "/erp"
+	add(erp, "erp.read", "erp", 2, false,
+		"GET /calendars", "GET /calendars/{calendar}", "POST /calendars/{calendar}/evaluate",
+		"GET /number-series", "GET /number-series/{series}", "GET /number-series/{series}/numbers",
+		"GET /fx-rates/effective", "POST /fx-rates/convert")
+	add(erp, "erp.manage", "erp", 2, false,
+		"POST /calendars/{calendar}", "POST /number-series/{series}", "POST /numbers/{number}/cancel", "POST /fx-rates")
+	const accounting = erp + "/accounting"
+	add(accounting, "accounting.read", "erp", 2, false,
+		"GET /settings", "GET /accounts", "GET /accounts/{account}", "GET /periods", "GET /journals",
+		"GET /reports/trial-balance", "GET /reports/ledger")
+	add(accounting, "accounting.manage", "erp", 2, false,
+		"POST /settings", "POST /accounts/{account}", "POST /periods", "POST /periods/{period}/close")
+	// Point readback also checks accounting.post for a service principal.
+	add(accounting, "accounting.read", "erp", 2, true, "GET /journals/{journal}")
+	add(accounting, "accounting.post", "erp", 2, false, "POST /journals/{journal}/reverse")
+	add(accounting, "accounting.post", "erp", 2, true, "POST /journals", "POST /journals/{journal}/post")
+	const inventory = erp + "/inventory"
+	add(inventory, "inventory.read", "erp", 2, false, "GET /items", "GET /items/{item}", "GET /locations", "GET /stock")
+	add(inventory, "inventory.manage", "erp", 2, false, "POST /items/{item}", "POST /locations/{location}")
+	// Point readback also checks inventory.move for a service principal.
+	add(inventory, "inventory.read", "erp", 2, true, "GET /movements/{movement}")
+	add(inventory, "inventory.move", "erp", 2, true, "POST /movements")
+	add(inventory, "inventory.move", "erp", 2, true, "POST /reservations", "POST /reservations/{reservation}/release")
 	add(preview, "commands.reconcile", "preview", 1, true, "GET /commands/{command}")
 	add(preview, "datasets.manage", "preview", 2, false, "POST /datasets", "GET /datasets/{dataset}", "POST /datasets/{dataset}/verify", "POST /datasets/{dataset}/bindings")
 	add(preview, "datasets.evolve", "preview", 2, false,
@@ -70,6 +97,7 @@ func securityRoutes() []securityRoute {
 	add(preview, "ai.apply", "preview", 2, false, "POST /ai/proposals/{id}/apply", "POST /ai/proposals/{id}/confirm", "POST /ai/proposals/{id}/reject")
 	add(preview, "preview.read", "preview", 0, false, "POST /versions/{revision}/rules/{rule}/evaluate")
 	for _, root := range []string{preview + "/versions/{revision}", preview + "/datasets/{dataset}/bindings/{binding}"} {
+		add(root, "records.export", "preview", 2, false, "GET /entities/{entity}/export")
 		add(root, "preview.read", "preview", 0, false, "GET ", "GET /entities/{entity}/records/{record}/access",
 			"POST /workflows/{workflow}/start", "GET /workflows/{workflow}/instances/{instance}", "POST /workflows/{workflow}/instances/{instance}/signals")
 		add(root, "preview.read", "preview", 0, true, "POST /entities/{entity}/query")
@@ -122,7 +150,8 @@ func securityRouteRequest(t *testing.T, route securityRoute) *http.Request {
 	method, path, _ := strings.Cut(route.pattern, " ")
 	path = strings.NewReplacer("{tenant}", securityTenant, "{app}", "app.orders", "{version}", "1", "{candidate}", strings.Repeat("ab", 32),
 		"{revision}", "1", "{binding}", "1", "{entity}", "entity.order", "{rule}", "rule.order.check",
-		"{workflow}", "workflow.order.submit", "{role}", "member", "{index}", "field.order.amount").Replace(path)
+		"{workflow}", "workflow.order.submit", "{role}", "member", "{index}", "field.order.amount",
+		"{calendar}", "calendar.fiscal", "{series}", "sales.invoice", "{account}", "1100", "{item}", "SKU-1", "{location}", "WH1-A").Replace(path)
 	for _, part := range strings.Split(path, "/") {
 		if strings.HasPrefix(part, "{") {
 			path = strings.ReplaceAll(path, part, securityID)
@@ -131,8 +160,12 @@ func securityRouteRequest(t *testing.T, route securityRoute) *http.Request {
 	return httptest.NewRequest(method, path, nil)
 }
 
+func securityRouteAPI() API {
+	return API{Registry: &metadata.Registry{}, PreviewEnabled: true, WorkflowsEnabled: true, ServiceTokens: &identity.ServiceTokens{}}
+}
+
 func TestSecurityRouteInventory(t *testing.T) {
-	api := API{Registry: &metadata.Registry{}, PreviewEnabled: true, WorkflowsEnabled: true, ServiceTokens: &identity.ServiceTokens{}}
+	api := securityRouteAPI()
 	mux := http.NewServeMux()
 	api.Register(mux)
 	registered := registeredSecurityPatterns(t, mux)
@@ -143,8 +176,13 @@ func TestSecurityRouteInventory(t *testing.T) {
 			t.Errorf("missing, duplicate, or mismatched row %s (matched %q)", route.pattern, pattern)
 		}
 		delete(registered, route.pattern)
-		if r.Method == http.MethodPost && !api.AcceptsPOST(r.URL.Path) {
-			t.Errorf("%s is outside the POST body allow-list", route.pattern)
+		post := httptest.NewRequest(http.MethodPost, r.URL.Path, nil)
+		_, postPattern := mux.Handler(post)
+		if api.AcceptsPOST(r.URL.Path) != (postPattern != "") {
+			t.Errorf("%s POST body admission disagrees with the registered POST route %q", route.pattern, postPattern)
+		}
+		if r.Method == http.MethodPost && api.AcceptsPOST(r.URL.Path+"/unexpected/body") {
+			t.Errorf("%s admits a POST body on an unregistered subpath", route.pattern)
 		}
 	}
 	for pattern := range registered {

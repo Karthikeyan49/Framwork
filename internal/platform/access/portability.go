@@ -106,16 +106,28 @@ func (a API) portability(ctx context.Context, q postgres.Executor, r *http.Reque
 		return reply{}, err
 	}
 	metadataEvidence(ctx, evidence, version)
+	if r.Pattern == bundleExportPattern {
+		if refusal, err := checkExportContent(source.JSON()); refusal.status != 0 || err != nil {
+			return refusal, err
+		}
+	}
 	catalog := a.catalogFor(access)
 	program, diagnostics := compiler.Compile(source, catalog)
 	if !program.Valid() {
-		return reply{status: 422, code: "compile_failed", message: "The revision does not compile", issues: diagnosticIssues(diagnostics)}, nil
+		issues := diagnosticIssues(diagnostics)
+		if refusal, err := checkExportContent(issues); refusal.status != 0 || err != nil {
+			return refusal, err
+		}
+		return reply{status: 422, code: "compile_failed", message: "The revision does not compile", issues: issues}, nil
 	}
 	evidence.State.IRHash = program.Hash()
 	if r.Pattern == dictionaryPattern {
 		d, err := portability.BuildDictionary(program)
 		if err != nil {
 			return reply{}, err
+		}
+		if refusal, err := checkExportContent(d); refusal.status != 0 || err != nil {
+			return refusal, err
 		}
 		switch r.URL.Query().Get("format") {
 		case "", "json":
@@ -247,6 +259,9 @@ func (a API) exportRecords(ctx context.Context, q postgres.Executor, r *http.Req
 	for _, f := range entity.Fields {
 		fields = append(fields, f.ID)
 	}
+	if refusal, err := checkExportContent(fields); refusal.status != 0 || err != nil {
+		return refusal, err
+	}
 	page, err := (data.Store{}).QueryVisibleWithPolicy(ctx, q, scope, access, entityID, data.Query{Projection: fields, Limit: limit, After: after}, a.Policy, guard, resolve)
 	if err != nil {
 		return previewDataReply(nil, err)
@@ -257,6 +272,9 @@ func (a API) exportRecords(ctx context.Context, q postgres.Executor, r *http.Req
 	}
 	records := make([]portability.ExportedRecord, 0, len(page.Records))
 	for _, record := range page.Records {
+		if refusal, err := checkExportContent(record.Values); refusal.status != 0 || err != nil {
+			return refusal, err
+		}
 		records = append(records, portability.ExportedRecord{ID: record.ID, Version: record.Version, Values: record.Values})
 	}
 	raw, err := portability.EncodeRecords(portability.RecordsHeader{AppID: scope.AppID(), EntityID: entityID, Revision: scope.Revision(), DatasetID: scope.DatasetID(), Binding: scope.BindingVersion(),

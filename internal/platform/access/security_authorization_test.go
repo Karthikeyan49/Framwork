@@ -65,9 +65,12 @@ func securitySigner(t *testing.T) (*identity.Verifier, func(subject string, clai
 	}
 }
 
-// The SQL fixture implements only actor and membership reads. Any unexpected
-// SQL is an error, including any call into a tenant business repository.
-type securityIdentityDB struct{ role, tenant string }
+// The SQL fixture implements actor and membership reads and an optional
+// immutable metadata revision for the export tests. Unexpected SQL is an error.
+type securityIdentityDB struct {
+	role, tenant string
+	source       metadata.Source
+}
 
 func (d securityIdentityDB) Driver() driver.Driver                        { return d }
 func (d securityIdentityDB) Connect(context.Context) (driver.Conn, error) { return d, nil }
@@ -107,6 +110,14 @@ func (d securityIdentityDB) QueryContext(_ context.Context, query string, args [
 			return row(d.tenant, "Fixture tenant", d.role)
 		}
 		return &securityIdentityRow{columns: []string{"id", "name", "role"}}, nil
+	case strings.HasPrefix(query, "SELECT app_id,revision,schema_version,source_hash,created_by,created_at,document FROM control.metadata_versions"):
+		if d.source.AppID() != "" && len(args) == 3 && args[0].Value == d.tenant && args[1].Value == d.source.AppID() && args[2].Value == int64(1) {
+			return row(d.source.AppID(), int64(1), "1.0.0", d.source.Hash(), securityID, time.Unix(1000, 0), []byte(d.source.JSON()))
+		}
+	case strings.HasPrefix(query, "WITH RECURSIVE allowed(id,path,depth,cycle) AS ("):
+		if d.source.AppID() != "" && len(args) == 2 && args[0].Value == d.tenant && args[1].Value == securityID {
+			return &securityIdentityRow{columns: []string{"id", "invalid"}}, nil
+		}
 	}
 	return nil, errors.New("unexpected fixture query")
 }
@@ -137,14 +148,17 @@ type securityDecision struct {
 	allow            bool
 }
 
-type securityPolicy struct{ calls []securityDecision }
+type securityPolicy struct {
+	calls    []securityDecision
+	dispatch string
+}
 
 func (p *securityPolicy) Decide(ctx context.Context, subject policy.Subject, action string, resource policy.Resource, pc policy.Context) policy.Decision {
 	d := (policy.Native{}).Decide(ctx, subject, action, resource, pc)
 	p.calls = append(p.calls, securityDecision{action, resource.Type, d.Allow})
 	// Stop at the route boundary so the allowed control cannot execute a
 	// business handler with invented SQL data. Session has an in-memory read.
-	if action != "identity.session.read" {
+	if action != "identity.session.read" && action != p.dispatch {
 		d.Allow = false
 	}
 	return d
@@ -160,7 +174,18 @@ func (a *securityAudit) Append(_ context.Context, _ postgres.Executor, entry aud
 type securityServiceScope bool
 
 func (inScope securityServiceScope) AllowsServiceAction(app, entity, action string) bool {
-	return bool(inScope) && app == "app.orders" && entity == "entity.order" && (action == "query" || action == "create")
+	if !inScope {
+		return false
+	}
+	switch {
+	case app == "app.orders" && entity == "entity.order":
+		return action == "query" || action == "create"
+	case app == "erp.accounting" && entity == "entity.journal":
+		return action == "post"
+	case app == "erp.inventory" && (entity == "entity.movement" || entity == "entity.reservation"):
+		return action == "create"
+	}
+	return false
 }
 func (inScope securityServiceScope) AllowsServiceApp(app string) bool {
 	return bool(inScope) && app == "app.orders"
@@ -184,7 +209,7 @@ func TestSecurityAuthorizationMatrix(t *testing.T) {
 		{"owner", "owner", securityTenant, sign("actor", nil), 3, ""},
 	} {
 		t.Run(actor.name, func(t *testing.T) {
-			db := sql.OpenDB(securityIdentityDB{actor.role, actor.tenant})
+			db := sql.OpenDB(securityIdentityDB{role: actor.role, tenant: actor.tenant})
 			t.Cleanup(func() { _ = db.Close() })
 			engine, journal := &securityPolicy{}, &securityAudit{}
 			now := time.Unix(1000, 0)
@@ -240,14 +265,29 @@ func TestSecurityAuthorizationMatrix(t *testing.T) {
 }
 
 func TestSecurityServicePrincipalRouteScope(t *testing.T) {
+	mux := http.NewServeMux()
+	securityRouteAPI().Register(mux)
 	for _, route := range securityRoutes() {
 		t.Run(route.pattern, func(t *testing.T) {
 			r := securityRouteRequest(t, route)
-			r.Pattern = route.pattern
+			_, r.Pattern = mux.Handler(r)
+			if r.Pattern != route.pattern {
+				t.Fatalf("mux matched %q, want %q", r.Pattern, route.pattern)
+			}
 			r.SetPathValue("app", "app.orders")
 			r.SetPathValue("entity", "entity.order")
-			if serviceRecordRoute(r, securityServiceScope(false)) || serviceRecordRoute(r, securityServiceScope(true)) != route.service {
-				t.Fatal("service scope exceeds the route/action allow-list")
+			if serviceRecordRoute(r, securityServiceScope(false)) {
+				t.Fatal("empty allow-list grants route access")
+			}
+			if got := serviceRecordRoute(r, securityServiceScope(true)); got != route.service {
+				t.Fatalf("service route allowed = %t, want %t", got, route.service)
+			}
+			if route.resource == "erp" && r.Method == http.MethodGet {
+				head := httptest.NewRequest(http.MethodHead, r.URL.Path, nil)
+				_, head.Pattern = mux.Handler(head)
+				if head.Pattern != "" && serviceRecordRoute(head, securityServiceScope(true)) {
+					t.Fatalf("ERP pattern %q grants HEAD access to a service principal", head.Pattern)
+				}
 			}
 		})
 	}

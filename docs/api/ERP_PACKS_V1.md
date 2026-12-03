@@ -42,8 +42,15 @@ calendar or FX rate missing), 409 `insufficient_stock`, `erp_conflict`, `erp_sta
 `request_key_reused`, `erp_invariant` (a database check refused a change the engine admitted), 404
 `erp_not_found`, 403 `forbidden`.
 
-Service principals (ADR070) reach only: journal create/post/reverse/read with the allow-list entry
-`{"app_id":"erp.accounting","entity_id":"entity.journal","action":"post"}`; movement create/read and stock with
-`{"app_id":"erp.inventory","entity_id":"entity.movement","action":"create"}`; reservation create/release and
-stock with `{"app_id":"erp.inventory","entity_id":"entity.reservation","action":"create"}`. The principal's role
-must still hold `accounting.post` / `inventory.move` (and `*.read` for the GET routes).
+Service principals (ADR070) can use the following ERP routes with the corresponding exact grant.
+
+| Allow-list grant `(app_id, entity_id, action)` | Delegated routes |
+| --- | --- |
+| `(erp.accounting, entity.journal, post)` | `POST /accounting/journals` (including `post: true`), `POST /accounting/journals/{id}/post`, `GET /accounting/journals/{id}` for single-journal readback |
+| `(erp.inventory, entity.movement, create)` | `POST /inventory/movements`, `GET /inventory/movements/{id}` for single-movement readback |
+| `(erp.inventory, entity.reservation, create)` | `POST /inventory/reservations`, `POST /inventory/reservations/{id}/release` |
+
+The principal's live role must still hold `accounting.post` or `inventory.move` for the delegated operation,
+plus the corresponding `accounting.read` or `inventory.read` on the GET routes. All other ERP routes require
+a human actor with live authority, including journal reversal, journal lists, reports, settings, accounts,
+periods and the stock overview.

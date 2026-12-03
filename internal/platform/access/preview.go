@@ -101,6 +101,11 @@ func (a API) preview(ctx context.Context, q postgres.Executor, r *http.Request, 
 	}
 	program, diagnostics := compiler.Compile(source, a.catalogFor(access))
 	if !program.Valid() {
+		if recordExportPatterns[r.Pattern] {
+			if refusal, err := checkExportContent(diagnostics); refusal.status != 0 || err != nil {
+				return refusal, err
+			}
+		}
 		return reply{status: 422, body: struct {
 			Diagnostics []compiler.Diagnostic `json:"diagnostics"`
 		}{diagnostics}}, nil
