@@ -89,7 +89,7 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 			return apiTLSConfigError{err}
 		}
 	}
-	telemetry, err := observability.Start(ctx, service, c.Environment, c.OTelEndpoint, logger)
+	telemetry, err := observability.StartRegional(ctx, service, c.Environment, c.OTelEndpoint, observability.Residency{DeploymentRegion: c.DeploymentRegion, TelemetryRegion: c.TelemetryRegion}, logger)
 	if err != nil {
 		return errors.New("telemetry initialization failed")
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/events"
 	"github.com/Karthikeyan49/Framwork/internal/identity"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/policy"
 	"github.com/Karthikeyan49/Framwork/internal/runtime/data"
@@ -321,8 +322,10 @@ func previewDataReply(result any, err error) (reply, error) {
 	case errors.Is(err, data.ErrInvalid), errors.Is(err, data.ErrBudget):
 		return denied(400, "invalid_query_or_command", "Data request violates the typed contract or budget"), nil
 	case errors.Is(err, data.ErrDocumentIncomplete):
+		observability.DocumentRefused(context.Background(), observability.ReasonIncomplete)
 		return denied(403, "document_incomplete", "The complete document is unavailable"), nil
 	case errors.Is(err, data.ErrDocumentLimit):
+		observability.DocumentRefused(context.Background(), observability.ReasonLimit)
 		return denied(422, "document_limit_exceeded", "A complete document read supports at most 1000 children"), nil
 	case errors.Is(err, data.ErrDenied):
 		return denied(403, "forbidden", "Data access is denied"), nil

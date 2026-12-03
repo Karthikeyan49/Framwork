@@ -21,6 +21,7 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/identity"
 	"github.com/Karthikeyan49/Framwork/internal/intent"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/policy"
@@ -179,6 +180,9 @@ func aiReply(r *http.Request, err error) (reply, error) {
 	switch {
 	case errors.As(err, &refusal):
 		switch {
+		case errors.Is(refusal.Err, ai.ErrResidency):
+			observability.AIResidencyRefused(r.Context())
+			return aiRejection(403, "ai_residency_denied", "The AI provider is outside the workspace's home region")
 		case errors.Is(refusal.Err, ai.ErrNoDraft), errors.Is(refusal.Err, ai.ErrProposalNotFound):
 			return aiRejection(404, "not_found", "Not found")
 		case errors.Is(refusal.Err, ai.ErrDraftChanged):

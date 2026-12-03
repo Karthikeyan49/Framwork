@@ -120,3 +120,9 @@ test-workflows-fuzz:
 .PHONY: test-signin-e2e
 test-signin-e2e:
 	PLAYWRIGHT_BROWSERS_PATH=$(CURDIR)/.local/cache/ms-playwright $(NPM) run test:signin-e2e
+
+.PHONY: dr-drill
+# Backup/restore drill (ADR073): encrypted base backup + WAL archive, PITR into a fresh stack,
+# verification and report (.local/dr/drill-*/report.json). Needs make infra-up and make migrate.
+dr-drill:
+	sh scripts/dr-drill.sh run

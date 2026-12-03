@@ -10,6 +10,7 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
 	"github.com/Karthikeyan49/Framwork/internal/events"
 	"github.com/Karthikeyan49/Framwork/internal/identity"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/policy"
@@ -329,12 +330,13 @@ func (a API) previewWorkflow(ctx context.Context, q postgres.Executor, r *http.R
 func workflowResponse(x workflow.Instance, err error) (reply, error) {
 	var outcome *workflow.OutcomeFailure
 	if errors.As(err, &outcome) {
-		status := http.StatusUnprocessableEntity
+		status, cause := http.StatusUnprocessableEntity, observability.CauseInvalid
 		if errors.Is(outcome, workflow.ErrDenied) {
-			status = http.StatusForbidden
+			status, cause = http.StatusForbidden, observability.CauseDenied
 		} else if errors.Is(outcome, workflow.ErrConflict) {
-			status = http.StatusConflict
+			status, cause = http.StatusConflict, observability.CauseConflict
 		}
+		observability.WorkflowOutcomeFailed(context.Background(), cause)
 		return reply{}, &requestRejection{response: denied(status, "workflow_outcome_failed", "The approval outcome could not update the record"), evidence: &outcome.Evidence}
 	}
 	switch {

@@ -1,0 +1,46 @@
+groups:
+  - name: framework-operations
+    rules:
+      - alert: FrameworkEntitlementDenials
+        expr: sum by (surface) (increase(framework_entitlement_denied_total[15m])) >= 10
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated write entitlement denials
+      - alert: FrameworkServiceTokenExchangeUnavailable
+        expr: sum(increase(framework_service_token_exchanges_total{outcome="unavailable"}[15m])) >= 5
+        labels:
+          severity: warning
+        annotations:
+          summary: Service token exchanges unavailable
+      - alert: FrameworkServiceTokenExchangeRejected
+        expr: sum by (outcome) (increase(framework_service_token_exchanges_total{outcome=~"denied|replayed|rate_limited"}[15m])) >= 20
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated service token exchange rejections
+      - alert: FrameworkDocumentReadRefused
+        expr: sum by (reason) (increase(framework_document_refused_total[15m])) >= 10
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated complete-document read refusals
+      - alert: FrameworkWorkflowApprovalOutcomeFailed
+        expr: sum by (cause) (increase(framework_workflow_outcome_failed_total[15m])) >= 1
+        labels:
+          severity: warning
+        annotations:
+          summary: A workflow approval outcome failed
+      - alert: FrameworkDRDrillOverdue
+        expr: absent(framework_dr_drill_last_success_timestamp_seconds) or (time() - framework_dr_drill_last_success_timestamp_seconds > 30 * 86400)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: No successful DR drill in the past 30 days
+      - alert: FrameworkDRDrillFailed
+        expr: framework_dr_drill_last_result == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: The most recent DR drill failed

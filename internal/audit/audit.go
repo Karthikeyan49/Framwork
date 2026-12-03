@@ -109,6 +109,18 @@ type State struct {
 	// Record export evidence (ADR077 section 5): the number of records one export page returned.
 	// Record ids and values are never audit fields.
 	ExportedRecords int64 `json:"exported_records,omitempty"`
+
+	// Operations evidence (ADR073): retention policy and runs, residency terms. Revisions,
+	// counts, a region label and the archive digest; never an entry, a path or a key.
+	RetentionRevision int64  `json:"retention_revision,omitempty"`
+	RetentionDays     int64  `json:"retention_days,omitempty"`
+	LegalHold         *bool  `json:"legal_hold,omitempty"`
+	RetentionSeq      int64  `json:"retention_seq,omitempty"`
+	RetentionEntries  int64  `json:"retention_entries,omitempty"`
+	ArchiveHash       string `json:"archive_hash,omitempty"`
+	ResidencyRegion   string `json:"residency_region,omitempty"`
+	ResidencyRevision int64  `json:"residency_revision,omitempty"`
+	AICrossRegion     *bool  `json:"ai_cross_region,omitempty"`
 }
 type Entry struct {
 	ActorID, TenantID, Action, Resource, DecisionID, PolicyVersion, RequestID, TraceID string
@@ -171,6 +183,9 @@ func encodeEntry(e Entry) ([]any, error) {
 	}
 	if !validAIEvidence(e.State) {
 		return nil, errors.New("invalid AI evidence")
+	}
+	if !validOperationsEvidence(e.State) {
+		return nil, errors.New("invalid operations evidence")
 	}
 	if e.State.ExportedRecords < 0 || e.State.ExportedRecords > 100 {
 		return nil, errors.New("invalid export evidence")
@@ -315,6 +330,26 @@ func hexHash(v string) bool {
 	}
 	for i := 0; i < len(v); i++ {
 		if c := v[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// validOperationsEvidence bounds the ADR073 fields.
+func validOperationsEvidence(s State) bool {
+	if s.RetentionRevision < 0 || s.RetentionRevision > maxRevision || s.ResidencyRevision < 0 || s.ResidencyRevision > maxRevision ||
+		s.RetentionSeq < 0 || s.RetentionSeq > maxRevision || s.RetentionEntries < 0 || s.RetentionEntries > MaxRetentionBatch {
+		return false
+	}
+	if s.RetentionDays != 0 && (s.RetentionDays < RetentionFloorDays || s.RetentionDays > RetentionMaxDays) {
+		return false
+	}
+	if !hexHash(s.ArchiveHash) || len(s.ResidencyRegion) > 32 {
+		return false
+	}
+	for i := 0; i < len(s.ResidencyRegion); i++ {
+		if c := s.ResidencyRegion[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
 			return false
 		}
 	}

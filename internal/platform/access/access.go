@@ -17,6 +17,7 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/events"
 	"github.com/Karthikeyan49/Framwork/internal/identity"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/platform/traffic"
@@ -735,6 +736,7 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			result, err = a.preview(ctx, tx, r, u, access, &evidence)
 		}
 		if errors.Is(err, tenant.ErrWriteEntitlement) {
+			observability.EntitlementDenied(ctx, observability.SurfaceAPI)
 			return reply{}, evidence, &requestRejection{response: denied(403, tenant.WriteDeniedCode, "The workspace write entitlement does not permit new effects")}
 		}
 		if result.status >= 400 {
