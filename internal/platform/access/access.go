@@ -165,6 +165,7 @@ func (a API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/member-count", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members/{workspace_member}", a.serve)
+	a.registerERP(mux)
 	if a.ServiceTokens != nil {
 		a.registerServicePrincipals(mux)
 	}
@@ -294,6 +295,9 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	// The creation of an AI proposal repeats after a known abort too: its admission writes the tenant's usage row, which
 	// concurrent creations contest, and an aborted admission has stored and charged nothing (review M14R-03).
 	retryAI := aiCreatePOST[r.Pattern]
+	// ERP administration writes (ADR074) touch one tenant row each and repeat after a
+	// known abort like a local command; the aborted attempt committed nothing.
+	retryERP := r.Method == http.MethodPost && erpPatterns[r.Pattern] != ""
 	// Every other body is read here too. Bodies are read before the admission slot and the transaction: the handlers read them
 	// later, and a client that sends its bytes slowly would otherwise hold a database slot for as long as the server's read timeout
 	// (independent review IR-02: four such connections stalled the whole API and lost AI results). Only a caller whose bearer
@@ -402,6 +406,11 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if retryRelease {
 		err = postgres.RetryLocalWhen(parentContext, run, releaseKnownAbort)
+	} else if retryERP {
+		err = postgres.RetryLocal(parentContext, run)
+		if postgres.KnownAbort(err) {
+			err = &requestRejection{response: denied(409, "erp_conflict", "A concurrent change prevented this request; reload and retry")}
+		}
 	} else if retryAI {
 		err = postgres.RetryWithin(parentContext, aiAdmissionBudget, aiAdmissionAttempts, run, postgres.KnownAbort)
 		if postgres.KnownAbort(err) {
@@ -657,6 +666,9 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			action = "teams.manage"
 		}
 	}
+	if erpAction, ok := erpPatterns[r.Pattern]; ok {
+		action, resource = erpAction, "erp"
+	}
 	appID := ""
 	if resource == "preview" || resource == "metadata" {
 		appID = r.PathValue("app")
@@ -680,6 +692,14 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 	}
 	if resource == "role" {
 		result, err := a.role(ctx, tx, r, access, &evidence)
+		return result, evidence, err
+	}
+	if resource == "erp" {
+		result, err := a.erp(ctx, tx, r, access, &evidence)
+		if result.status >= 400 {
+			evidence.Action += ".rejected"
+			evidence.Allow = false
+		}
 		return result, evidence, err
 	}
 	if resource == "team" {

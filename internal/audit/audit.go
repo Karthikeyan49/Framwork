@@ -105,6 +105,11 @@ type State struct {
 	// refused build was judged by. Never free text, never an actor id.
 	RefusalCode    string `json:"refusal_code,omitempty"`
 	AssessmentHash string `json:"assessment_hash,omitempty"`
+
+	// ERP foundation evidence (ADR074): the series, calendar, number or rate
+	// identifier and its revision. Never a rate value, number text or reason text.
+	ERPObject   string `json:"erp_object,omitempty"`
+	ERPRevision int64  `json:"erp_revision,omitempty"`
 }
 type Entry struct {
 	ActorID, TenantID, Action, Resource, DecisionID, PolicyVersion, RequestID, TraceID string
@@ -167,6 +172,9 @@ func encodeEntry(e Entry) ([]any, error) {
 	}
 	if !validAIEvidence(e.State) {
 		return nil, errors.New("invalid AI evidence")
+	}
+	if len(e.State.ERPObject) > 160 || e.State.ERPRevision < 0 || e.State.ERPRevision > 1000000 {
+		return nil, errors.New("invalid ERP evidence")
 	}
 	if len(e.State.CommandKey) > 36 {
 		return nil, errors.New("invalid command evidence")

@@ -75,6 +75,9 @@ type Field struct {
 	Currency    string   `json:"currency,omitempty"`
 	ReferenceTo string   `json:"reference_to,omitempty"`
 	Unique      bool     `json:"unique,omitempty"`
+	// ADR074 system-assigned posting behaviours; nil keeps the original IR bytes.
+	Numbering *metadata.Numbering `json:"numbering,omitempty"`
+	FX        *metadata.FXCapture `json:"fx,omitempty"`
 }
 type Entity struct {
 	ID     string                     `json:"id"`
@@ -180,7 +183,7 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 		values := append([]string{}, f.EnumValues...)
 		sort.Strings(values)
 		f.EnumValues = values
-		fields[d.ID] = Field{d.ID, d.Label, f.Type, f.Required, core, values, f.Currency, f.ReferenceTo, f.Unique}
+		fields[d.ID] = Field{ID: d.ID, Label: d.Label, Type: f.Type, Required: f.Required, CoreID: core, EnumValues: values, Currency: f.Currency, ReferenceTo: f.ReferenceTo, Unique: f.Unique, Numbering: f.Numbering, FX: f.FX}
 		if f.Type != "enum" && len(f.EnumValues) > 0 || f.Type != "money" && f.Currency != "" || f.Type != "reference" && f.ReferenceTo != "" {
 			add("/"+d.ID, "field_options", "Field options must match its type")
 		}
@@ -225,6 +228,9 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 		}
 	}
 	if issue := validateIntegrity(doc.SchemaVersion, entities); issue != nil {
+		add(issue.Path, issue.Code, issue.Message)
+	}
+	if issue := validatePosting(doc, entities); issue != nil {
 		add(issue.Path, issue.Code, issue.Message)
 	}
 	expression := expressionChecker(fields, membership, add)

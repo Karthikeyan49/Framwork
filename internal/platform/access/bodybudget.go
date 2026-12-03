@@ -47,6 +47,8 @@ func POSTBodyLimit(path string) int64 {
 		return draftRequestBytes
 	case witnessPOST.MatchString(path):
 		return witnessRequestBytes
+	case erpPOST.MatchString(path):
+		return erpBodyBytes
 	default:
 		return 1 << 20
 	}

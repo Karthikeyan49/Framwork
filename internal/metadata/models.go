@@ -86,6 +86,33 @@ type Field struct {
 	Currency    string   `json:"currency,omitempty"`
 	ReferenceTo string   `json:"reference_to,omitempty"`
 	Unique      bool     `json:"unique,omitempty"`
+	// Numbering and FX are ADR074 system-assigned posting behaviours (schema 1.6.0
+	// only). Omission keeps the original bytes of every existing document.
+	Numbering *Numbering `json:"numbering,omitempty"`
+	FX        *FXCapture `json:"fx,omitempty"`
+}
+
+// Posting triggers of a system-assigned field: the record create command or the
+// later post command.
+const (
+	PostOnCreate = "create"
+	PostOnPost   = "post"
+)
+
+// Numbering assigns a gapless final number from a tenant number series.
+type Numbering struct {
+	Series    string `json:"series"`
+	On        string `json:"on"`
+	DateField string `json:"date_field,omitempty"`
+}
+
+// FXCapture stores the effective tenant FX rate (source currency field to the
+// target currency) and persists its snapshot with the posted record.
+type FXCapture struct {
+	SourceCurrencyField string `json:"source_currency_field"`
+	TargetCurrency      string `json:"target_currency"`
+	On                  string `json:"on"`
+	DateField           string `json:"date_field,omitempty"`
 }
 type Relationship struct {
 	FromEntity  string `json:"from_entity"`

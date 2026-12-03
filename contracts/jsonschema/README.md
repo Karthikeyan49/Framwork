@@ -45,3 +45,11 @@ ADR064's 1.6.0 keeps the 1.5.0 definition shapes and admits up to 2,000 definiti
 and 1 MiB of canonical JSON. The compiler's runtime field budget is 32 for every
 version. Versions 1.0.0 through 1.5.0 keep the 500-definition and 256 KiB
 ceilings. The schema files are pinned in [SHA256SUMS.md](SHA256SUMS.md).
+
+ADR074 adds two optional, system-assigned field behaviours to the unreleased 1.6.0
+profile: `numbering` `{series, on, date_field?}` on a non-required string field
+assigns a gapless number from a tenant number series, and `fx`
+`{source_currency_field, target_currency, on, date_field?}` on a non-required
+decimal field stores the effective tenant FX rate and persists its snapshot. `on`
+is `create` or `post` (the record `post` command). Omission keeps the existing
+1.6.0 bytes; 1.0.0-1.5.0 reject both keys.

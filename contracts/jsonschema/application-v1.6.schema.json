@@ -138,6 +138,63 @@
         },
         "unique": {
           "type": "boolean"
+        },
+        "numbering": {
+          "type": "object",
+          "properties": {
+            "series": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,7}$"
+            },
+            "on": {
+              "enum": [
+                "create",
+                "post"
+              ]
+            },
+            "date_field": {
+              "type": "string",
+              "maxLength": 160,
+              "pattern": "^field\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+            }
+          },
+          "required": [
+            "series",
+            "on"
+          ],
+          "additionalProperties": false
+        },
+        "fx": {
+          "type": "object",
+          "properties": {
+            "source_currency_field": {
+              "type": "string",
+              "maxLength": 160,
+              "pattern": "^field\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+            },
+            "target_currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "on": {
+              "enum": [
+                "create",
+                "post"
+              ]
+            },
+            "date_field": {
+              "type": "string",
+              "maxLength": 160,
+              "pattern": "^field\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+            }
+          },
+          "required": [
+            "source_currency_field",
+            "target_currency",
+            "on"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

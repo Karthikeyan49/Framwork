@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
+	"github.com/Karthikeyan49/Framwork/internal/erp/erpdb"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
@@ -163,7 +164,11 @@ func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 	if err = g.check(ctx, "data.entity.write", Resource{EntityID: entity}); err != nil {
 		return Record{}, err
 	}
-	if c.Operation != "create" && c.Operation != "update" && c.Operation != "delete" {
+	if c.Operation != "create" && c.Operation != "update" && c.Operation != "delete" && c.Operation != Post {
+		return Record{}, ErrInvalid
+	}
+	// ADR074: post assigns the post-time numbering/FX fields and carries no values.
+	if c.Operation == Post && (len(c.Values) != 0 || !compiler.HasPosting(e, Post)) {
 		return Record{}, ErrInvalid
 	}
 	var existing Record
@@ -225,9 +230,32 @@ func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 	}
 	var normalized map[string]any
 	if c.Operation != "delete" {
-		normalized, err = values(e, c.Values, c.ID, true)
+		input := c.Values
+		if c.Operation == Post {
+			input = map[string]any{}
+			for id, v := range existing.Values {
+				if f, ok := field(e, id); ok && !f.CoreID {
+					input[id] = v
+				}
+			}
+		} else {
+			var stored map[string]any
+			if c.Operation == "update" {
+				stored = existing.Values
+				if stored == nil {
+					stored = map[string]any{}
+				}
+			}
+			if err = guardSystemValues(e, c.Values, stored); err != nil {
+				return Record{}, err
+			}
+		}
+		normalized, err = values(e, input, c.ID, true)
 		if err != nil {
 			return Record{}, err
+		}
+		if c.Operation == "update" {
+			carrySystemValues(e, normalized, existing.Values)
 		}
 	}
 	if err = lockDataset(ctx, q, s, a); err != nil {
@@ -268,6 +296,12 @@ func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 		if n != 1 {
 			return Record{}, ErrConflict
 		}
+		// A deleted document's numbers stay in the ledger as cancelled (ADR074).
+		if hasNumbering(e) {
+			if err = erpdb.CancelRecordNumbers(ctx, q, a, s.AppID(), s.DataRevision(), s.DataHash(), entity, c.ID); err != nil {
+				return Record{}, err
+			}
+		}
 		return existing, nil
 	}
 	for _, f := range e.Fields {
@@ -290,6 +324,16 @@ func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 		}
 		if err = g.check(ctx, "data.row.read", Resource{EntityID: target.ID, RecordID: referenced.ID, OwnerID: referenced.OwnerID}); err != nil {
 			return Record{}, err
+		}
+	}
+	// ADR074: assign the trigger's numbering and FX fields inside this transaction.
+	if on := map[string]string{"create": metadata.PostOnCreate, Post: metadata.PostOnPost}[c.Operation]; on != "" && compiler.HasPosting(e, on) {
+		assigned, err := assignPosting(ctx, q, s, a, e, c.ID, on, normalized)
+		if err != nil {
+			return Record{}, err
+		}
+		if c.Operation == Post && assigned == 0 {
+			return Record{}, ErrConflict // already posted
 		}
 	}
 	// Core identifier is a typed database column, never duplicated into JSONB.
