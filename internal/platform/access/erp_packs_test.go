@@ -72,10 +72,8 @@ func TestERPPackRoutesAndActions(t *testing.T) {
 	}
 }
 
-// ADR075 governed application path: a service principal reaches exactly the
-// posting, movement and reservation routes of the pack grants it holds, and
-// never configuration, periods or reports; an ordinary record allow-list
-// reaches none of them (negative control).
+// ADR075 delegates journal create/post/read, movement create/read, and
+// reservation create/release. Each tuple grants only its own routes.
 func TestERPPackServicePrincipalScope(t *testing.T) {
 	mux := http.NewServeMux()
 	(API{}).registerERP(mux)
@@ -83,16 +81,26 @@ func TestERPPackServicePrincipalScope(t *testing.T) {
 	movement := fakeAllowList{{"erp.inventory", "entity.movement", "create"}: true}
 	reservation := fakeAllowList{{"erp.inventory", "entity.reservation", "create"}: true}
 	record := fakeAllowList{{"app.sales", "entity.invoice", "create"}: true, {"app.sales", "entity.invoice", "post"}: true}
-	near := fakeAllowList{{"erp.accounting", "entity.journal", "create"}: true, {"erp.inventory", "entity.movement", "query"}: true}
+	near := fakeAllowList{
+		{"erp.accounting", "entity.journal", "create"}:     true,
+		{"erp.inventory", "entity.movement", "query"}:      true,
+		{"erp.inventory", "entity.reservation", "release"}: true,
+	}
 	cases := []struct {
 		method, path               string
 		journal, movement, reserve bool
 	}{
-		{"POST", "/accounting/journals", true, false, false}, {"POST", "/accounting/journals/" + packID + "/post", true, false, false},
-		{"POST", "/accounting/journals/" + packID + "/reverse", true, false, false}, {"GET", "/accounting/journals/" + packID, true, false, false},
-		{"POST", "/inventory/movements", false, true, false}, {"GET", "/inventory/movements/" + packID, false, true, false},
-		{"POST", "/inventory/reservations", false, false, true}, {"POST", "/inventory/reservations/" + packID + "/release", false, false, true},
-		{"GET", "/inventory/stock", false, true, true},
+		{"POST", "/accounting/journals", true, false, false},
+		{"POST", "/accounting/journals/" + packID + "/post", true, false, false},
+		{"GET", "/accounting/journals/" + packID, true, false, false},
+		{"POST", "/inventory/movements", false, true, false},
+		{"GET", "/inventory/movements/" + packID, false, true, false},
+		{"POST", "/inventory/reservations", false, false, true},
+		{"POST", "/inventory/reservations/" + packID + "/release", false, false, true},
+		{"HEAD", "/accounting/journals/" + packID, false, false, false},
+		{"HEAD", "/inventory/movements/" + packID, false, false, false},
+		{"POST", "/accounting/journals/" + packID + "/reverse", false, false, false},
+		{"GET", "/inventory/stock", false, false, false},
 		{"GET", "/accounting/journals", false, false, false}, {"POST", "/accounting/settings", false, false, false}, {"POST", "/accounting/accounts/1100", false, false, false},
 		{"POST", "/accounting/periods", false, false, false}, {"POST", "/accounting/periods/" + packID + "/close", false, false, false},
 		{"GET", "/accounting/reports/trial-balance", false, false, false}, {"GET", "/accounting/reports/ledger", false, false, false},
@@ -102,6 +110,9 @@ func TestERPPackServicePrincipalScope(t *testing.T) {
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, erpTenant+c.path, nil)
 		_, r.Pattern = mux.Handler(r)
+		if r.Pattern == "" {
+			t.Fatalf("%s %s did not match an ERP route", c.method, c.path)
+		}
 		if serviceRecordRoute(r, journal) != c.journal || serviceRecordRoute(r, movement) != c.movement || serviceRecordRoute(r, reservation) != c.reserve {
 			t.Fatalf("%s %s: principal scope", c.method, c.path)
 		}

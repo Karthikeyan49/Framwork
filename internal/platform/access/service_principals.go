@@ -41,17 +41,19 @@ var servicePOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/(service-token|
 
 var errServiceRateLimited = errors.New("service principal rate limited")
 
-// serviceRecordRoute is the closed set of routes a principal may call: record
-// query and command on an allow-listed entity, its own command receipts, and
-// (ADR075) the ERP engine posting, movement and reservation routes under the
-// exact identity.ServicePackGrants.
-// Everything else (administration, metadata, roles, teams, workflows, releases,
-// AI, datasets, sandboxes, the tenant access probe) is refused before policy.
 type serviceAllowList interface {
 	AllowsServiceAction(app, entity, action string) bool
 	AllowsServiceApp(app string) bool
 }
 
+// ERP readback also requires the live capability for the delegated operation.
+var serviceERPReadActions = map[string]string{
+	accJournal:  "accounting.post",
+	invMovement: "inventory.move",
+}
+
+// serviceRecordRoute gates record queries and commands, actor-owned receipts,
+// and the exact ERP routes delegated by ADR075 before live policy runs.
 func serviceRecordRoute(r *http.Request, user serviceAllowList) bool {
 	app, entity := r.PathValue("app"), r.PathValue("entity")
 	switch r.Pattern {
@@ -69,17 +71,14 @@ func serviceRecordRoute(r *http.Request, user serviceAllowList) bool {
 				return true
 			}
 		}
-	case accJournalCreate, accJournalPost, accJournalReverse, accJournal:
-		// ADR075: an application's unattended work may ask the accounting engine
-		// for postings (and read back the journals) under the exact pack grant;
-		// settings, accounts, periods and reports stay administration.
-		return user.AllowsServiceAction("erp.accounting", "entity.journal", "post")
+	case accJournalCreate, accJournalPost, accJournal:
+		// Create (including post:true), post a draft, and read back one journal.
+		// ServeMux also matches HEAD to GET patterns.
+		return r.Method != http.MethodHead && user.AllowsServiceAction("erp.accounting", "entity.journal", "post")
 	case invMovementCreate, invMovement:
-		return user.AllowsServiceAction("erp.inventory", "entity.movement", "create")
+		return r.Method != http.MethodHead && user.AllowsServiceAction("erp.inventory", "entity.movement", "create")
 	case invReserve, invReserveRelease:
 		return user.AllowsServiceAction("erp.inventory", "entity.reservation", "create")
-	case invStock:
-		return user.AllowsServiceAction("erp.inventory", "entity.movement", "create") || user.AllowsServiceAction("erp.inventory", "entity.reservation", "create")
 	}
 	return false
 }

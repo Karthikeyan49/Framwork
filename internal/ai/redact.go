@@ -741,7 +741,7 @@ func settled(s string) (string, int) {
 	return out, n
 }
 
-func redactPlain(s string) (string, int) {
+func redactNamed(s string) (string, int) {
 	n := 0
 	for _, r := range redactRules {
 		s = r.apply(s, &n)
@@ -753,6 +753,25 @@ func redactPlain(s string) (string, int) {
 		}
 		return out
 	})
+	return s, n
+}
+
+// ContainsCredentialShape recognizes the redactor's named credential and payment
+// card formats. Unlabelled hashes and high-entropy strings are valid export data.
+func ContainsCredentialShape(s string) bool {
+	s = sanitizeText(s)
+	if _, n := redactNamed(s); n != 0 {
+		return true
+	}
+	if folded := foldLookalikes(s); folded != s {
+		_, n := redactNamed(folded)
+		return n != 0
+	}
+	return false
+}
+
+func redactPlain(s string) (string, int) {
+	s, n := redactNamed(s)
 	s = longHex.ReplaceAllStringFunc(s, func(string) string { n++; return marker("hex") })
 	s = longBase64.ReplaceAllStringFunc(s, func(m string) string {
 		out := base64Replace(m)

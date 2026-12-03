@@ -549,42 +549,112 @@ func TestM16bTenantIsolationAndAuthority(t *testing.T) {
 
 // The governed application path (ADR075 with ADR070): an unattended principal
 // holding the exact pack grant and a role with accounting.post / inventory.move
-// asks the typed engines for a posting and a movement; it can never configure
-// the books, open or close periods or read reports, and a member role or a
-// record-only allow-list is refused.
+// creates and posts journals, moves stock, and creates and releases reservations.
+// Every other ERP route and principals without live authority are refused.
 func TestM16bServicePrincipalUsesTheEnginesOnly(t *testing.T) {
 	e := r002Setup(t)
-	root := "/v1/tenants/" + e.f.tenantA + "/erp"
+	tenantRoot := "/v1/tenants/" + e.f.tenantA
+	root := tenantRoot + "/erp"
 	october, _ := m16bSetup(t, e.h, root, e.owner)
 	m16bInventorySetup(t, e.h, root+"/inventory", e.owner, [3]string{"SKU-P", "average", "INR"})
 	packs := append([]identity.ServiceGrant(nil), identity.ServicePackGrants...)
 	admin := e.token(t, e.create(t, "admin", packs))
+	member := e.token(t, e.create(t, "member", packs))
+	records := e.token(t, e.create(t, "admin", e.grants("create", "post")))
 	source := map[string]any{"app_id": e.app, "entity_id": "entity.contact", "record_id": uuid(t)}
-	body := m16bJournal(uuid(t), "2026-10-05", true, m16bL("1200", "debit", "50.00", "INR"), m16bL("4000", "credit", "50.00", "INR"))
+	body := m16bJournal(uuid(t), "2026-10-05", false, m16bL("1200", "debit", "50.00", "INR"), m16bL("4000", "credit", "50.00", "INR"))
 	body["source"] = source
+	journalList := root + "/accounting/journals"
+	for _, principal := range []string{member, records} {
+		r002Code(t, m16aErp(e.h, "POST", journalList, principal, body), 403, "forbidden")
+	}
+	var draft erpdb.Journal
+	m16bJSON(t, m16aErp(e.h, "POST", journalList, admin, body), &draft)
+	if draft.JournalID == "" || draft.Status != "draft" {
+		t.Fatal("principal did not create a draft", draft)
+	}
+	journalPath := journalList + "/" + draft.JournalID
+	postPath := journalPath + "/post"
+	for _, principal := range []string{member, records} {
+		r002Code(t, m16aErp(e.h, "POST", postPath, principal, map[string]any{}), 403, "forbidden")
+	}
 	var j erpdb.Journal
-	m16bJSON(t, m16aErp(e.h, "POST", root+"/accounting/journals", admin, body), &j)
-	if j.Status != "posted" || j.Source == nil || j.Source.AppID != e.app {
+	m16bJSON(t, m16aErp(e.h, "POST", postPath, admin, map[string]any{}), &j)
+	if j.JournalID != draft.JournalID || j.Status != "posted" || j.Source == nil || j.Source.AppID != e.app {
 		t.Fatal("principal posting", j)
 	}
-	// The engine still decides: an unbalanced request is refused for the principal too.
-	r002Code(t, m16aErp(e.h, "POST", root+"/accounting/journals", admin, m16bJournal(uuid(t), "2026-10-05", true, m16bL("1200", "debit", "50.00", "INR"), m16bL("4000", "credit", "49.00", "INR"))), 422, "journal_unbalanced")
+	// The engine still enforces the journal lifecycle after authorization.
+	r002Code(t, m16aErp(e.h, "POST", postPath, admin, map[string]any{}), 409, "erp_state_conflict")
+	var readback erpdb.Journal
+	m16bJSON(t, m16aErp(e.h, "GET", journalPath, admin, nil), &readback)
+	if readback.JournalID != j.JournalID || readback.Status != "posted" {
+		t.Fatal("principal journal readback", readback)
+	}
+
+	// Scheduled billing can post at creation and replay the same request key.
+	body["request_key"], body["post"] = uuid(t), true
+	var posted, replay erpdb.Journal
+	m16bJSON(t, m16aErp(e.h, "POST", journalList, admin, body), &posted)
+	m16bJSON(t, m16aErp(e.h, "POST", journalList, admin, body), &replay)
+	if posted.Status != "posted" || posted.JournalID == j.JournalID || !replay.Replayed || replay.JournalID != posted.JournalID {
+		t.Fatal("principal create-and-post replay", posted, replay)
+	}
+	r002Code(t, m16aErp(e.h, "POST", journalList, admin, m16bJournal(uuid(t), "2026-10-05", true,
+		m16bL("1200", "debit", "50.00", "INR"), m16bL("4000", "credit", "49.00", "INR"))), 422, "journal_unbalanced")
 	// An engine source cannot be claimed by a caller.
 	body = m16bJournal(uuid(t), "2026-10-05", true, m16bL("1200", "debit", "1.00", "INR"), m16bL("4000", "credit", "1.00", "INR"))
 	body["source"] = map[string]any{"app_id": "erp.inventory", "entity_id": "movement", "record_id": uuid(t)}
-	r002Code(t, m16aErp(e.h, "POST", root+"/accounting/journals", admin, body), 400, "invalid_erp_request")
-	m16aStatus(t, m16bMove(t, e.h, root+"/inventory", admin, map[string]any{"kind": "receipt", "item": "SKU-P", "location": "WH1-A", "quantity": "2", "unit_cost": "3"}), 200, "")
-	for _, c := range []struct{ method, path string }{
-		{"POST", "/accounting/periods"}, {"POST", "/accounting/periods/" + october + "/close"}, {"POST", "/accounting/accounts/1300"},
-		{"GET", "/accounting/reports/trial-balance?period=" + october}, {"POST", "/inventory/items/SKU-Q"}, {"POST", "/fx-rates"},
-	} {
-		r002Code(t, m16aErp(e.h, c.method, root+c.path, admin, map[string]any{}), 403, "forbidden")
+	r002Code(t, m16aErp(e.h, "POST", journalList, admin, body), 400, "invalid_erp_request")
+
+	inv := root + "/inventory"
+	receipt := map[string]any{"kind": "receipt", "item": "SKU-P", "location": "WH1-A", "quantity": "2", "unit_cost": "3"}
+	for _, principal := range []string{member, records} {
+		r002Code(t, m16bMove(t, e.h, inv, principal, receipt), 403, "forbidden")
 	}
-	// Negative controls: a member principal with the pack grant (policy), and an
-	// admin principal with only a record allow-list (route scope).
-	member := e.token(t, e.create(t, "member", packs))
-	r002Code(t, m16aErp(e.h, "POST", root+"/accounting/journals", member, m16bJournal(uuid(t), "2026-10-05", true, m16bL("1200", "debit", "1.00", "INR"), m16bL("4000", "credit", "1.00", "INR"))), 403, "forbidden")
-	records := e.token(t, e.create(t, "admin", e.grants("create", "post")))
-	r002Code(t, m16aErp(e.h, "POST", root+"/accounting/journals", records, m16bJournal(uuid(t), "2026-10-05", true, m16bL("1200", "debit", "1.00", "INR"), m16bL("4000", "credit", "1.00", "INR"))), 403, "forbidden")
-	r002Code(t, m16bMove(t, e.h, root+"/inventory", records, map[string]any{"kind": "receipt", "item": "SKU-P", "location": "WH1-A", "quantity": "2", "unit_cost": "3"}), 403, "forbidden")
+	var movement, moved erpdb.Movement
+	m16bJSON(t, m16bMove(t, e.h, inv, admin, receipt), &movement)
+	movementPath := inv + "/movements/" + movement.MovementID
+	m16bJSON(t, m16aErp(e.h, "GET", movementPath, admin, nil), &moved)
+	if movement.MovementID == "" || moved.MovementID != movement.MovementID {
+		t.Fatal("principal movement readback", moved)
+	}
+	var reservation erpdb.Reservation
+	m16bJSON(t, m16aErp(e.h, "POST", inv+"/reservations", admin, map[string]any{
+		"request_key": uuid(t), "item": "SKU-P", "location": "WH1-A", "quantity": "1", "expires_at": time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+	}), &reservation)
+	var released erpdb.Reservation
+	m16bJSON(t, m16aErp(e.h, "POST", inv+"/reservations/"+reservation.ReservationID+"/release", admin, map[string]any{}), &released)
+	if reservation.Status != "active" || released.Status != "released" || released.ReservationID != reservation.ReservationID {
+		t.Fatal("principal reservation lifecycle", reservation, released)
+	}
+
+	// A read-only live role with the exact grants still cannot read back the operations.
+	reader := policy.Definition{SchemaVersion: policy.DefinitionVersion, Name: "erp_reader", Grants: []policy.Grant{
+		{Effect: "ALLOW", Actions: []string{"accounting.read", "inventory.read"}, Resource: policy.Selector{AppID: "*", EntityID: "*", FieldID: "*"}},
+	}}
+	r5Publish(t, e.h, tenantRoot+"/roles", e.owner, 0, reader, true, uuid(t))
+	readOnly := e.token(t, e.create(t, reader.Name, packs))
+	for _, path := range []string{journalPath, movementPath} {
+		r002Code(t, m16aErp(e.h, "GET", path, readOnly, nil), 403, "forbidden")
+	}
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/accounting/periods", map[string]any{}},
+		{"POST", "/accounting/periods/" + october + "/close", map[string]any{}},
+		{"POST", "/accounting/accounts/1300", map[string]any{}},
+		{"POST", "/accounting/journals/" + j.JournalID + "/reverse", map[string]any{"request_key": uuid(t), "journal_date": "2026-10-06", "description": "fixture"}},
+		{"GET", "/accounting/journals", nil},
+		{"GET", "/accounting/reports/trial-balance?period=" + october, nil},
+		{"GET", "/accounting/reports/ledger?period=" + october + "&account=1200", nil},
+		{"GET", "/inventory/stock?item=SKU-P&location=WH1-A", nil},
+		{"POST", "/inventory/items/SKU-Q", map[string]any{}},
+		{"POST", "/fx-rates", map[string]any{}},
+	} {
+		t.Run(c.method+" "+c.path, func(t *testing.T) {
+			r002Code(t, m16aErp(e.h, c.method, root+c.path, admin, c.body), 403, "forbidden")
+		})
+	}
 }
