@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
+	"github.com/Karthikeyan49/Framwork/internal/tenant"
 	"github.com/Karthikeyan49/Framwork/internal/tools"
 )
 
@@ -28,28 +29,31 @@ const (
 // a ceiling and never clamps silently) and fills the defaults of absent limits.
 type ProviderConfig struct {
 	Version, Kind, Endpoint, Model, CredentialFile, ScriptFile string
-	MaxAttempts, MaxOutputTokens, InFlightPerTenant            int
-	WallClock                                                  time.Duration
-	DailyTokenBudget                                           int64
+	// Region is the provider's processing region (ai-provider-v2 only); "" for v1.
+	Region                                          string
+	MaxAttempts, MaxOutputTokens, InFlightPerTenant int
+	WallClock                                       time.Duration
+	DailyTokenBudget                                int64
 }
 
 // providerFile is the on-disk shape. Every key is lowercase; unknown, duplicate and
 // case-folded keys are rejected before this struct is filled.
 type providerFile struct {
-	Version          string `json:"version"`
-	Kind             string `json:"kind"`
-	Endpoint         string `json:"endpoint"`
-	Model            string `json:"model"`
-	CredentialFile   string `json:"credential_file"`
-	ScriptFile       string `json:"script_file"`
-	MaxAttempts      *int   `json:"max_attempts"`
-	MaxOutputTokens  *int   `json:"max_output_tokens"`
-	InFlightPerTen   *int   `json:"in_flight_per_tenant"`
-	WallClockMS      *int64 `json:"wall_clock_ms"`
-	DailyTokenBudget *int64 `json:"daily_token_budget"`
+	Version          string          `json:"version"`
+	Kind             string          `json:"kind"`
+	Endpoint         string          `json:"endpoint"`
+	Model            string          `json:"model"`
+	CredentialFile   string          `json:"credential_file"`
+	ScriptFile       string          `json:"script_file"`
+	MaxAttempts      *int            `json:"max_attempts"`
+	MaxOutputTokens  *int            `json:"max_output_tokens"`
+	InFlightPerTen   *int            `json:"in_flight_per_tenant"`
+	WallClockMS      *int64          `json:"wall_clock_ms"`
+	DailyTokenBudget *int64          `json:"daily_token_budget"`
+	Region           json.RawMessage `json:"region"`
 }
 
-var providerKeys = []string{"version", "kind", "endpoint", "model", "credential_file", "script_file", "max_attempts", "max_output_tokens", "in_flight_per_tenant", "wall_clock_ms", "daily_token_budget"}
+var providerKeys = []string{"version", "kind", "endpoint", "model", "credential_file", "script_file", "max_attempts", "max_output_tokens", "in_flight_per_tenant", "wall_clock_ms", "daily_token_budget", "region"}
 
 var modelLabel = regexp.MustCompile(`^[A-Za-z0-9._:/@+-]{1,128}$`)
 
@@ -118,10 +122,23 @@ func LoadProviderConfig(path string) (ProviderConfig, string, error) {
 	bad := func(why string) (ProviderConfig, string, error) {
 		return zero, "", fmt.Errorf("%w: ai-provider-v1 %s", ErrInvalidInput, why)
 	}
-	if f.Version != ProviderConfigVersion {
+	// A present key (even null) is told apart from an absent one: v1 never has a region.
+	var region string
+	switch {
+	case f.Version == ProviderConfigVersion && f.Region == nil:
+	case f.Version == ProviderConfigRegionVersion && f.Region != nil:
+		if json.Unmarshal(f.Region, &region) != nil || !tenant.ValidRegion(region) {
+			return bad("region must be a lower-case region label")
+		}
+	case f.Version == ProviderConfigVersion:
+		return bad("region belongs to ai-provider-v2")
+	case f.Version == ProviderConfigRegionVersion:
+		return bad("region is required")
+	default:
 		return bad("version is not supported")
 	}
 	cfg := ProviderConfig{Version: f.Version, Kind: f.Kind, Endpoint: f.Endpoint, Model: f.Model, CredentialFile: f.CredentialFile, ScriptFile: f.ScriptFile}
+	cfg.Region = region
 	if !modelLabel.MatchString(cfg.Model) {
 		return bad("model must be a short label")
 	}

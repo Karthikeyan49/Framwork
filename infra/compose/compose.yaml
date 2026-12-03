@@ -41,6 +41,7 @@ services:
     ports:
       - "127.0.0.1:4318:4318"
       - "127.0.0.1:13133:13133"
+      - "127.0.0.1:9464:9464"
     restart: unless-stopped
 volumes:
   pgdata:

@@ -56,7 +56,14 @@ type Config struct {
 	// ServiceTokenKeyFile names a file holding the API replicas' 32-byte
 	// base64url service token key (ADR070). Empty leaves service principals off.
 	ServiceTokenKeyFile string
+	// DeploymentRegion and TelemetryRegion are region labels (ADR073). When the deployment
+	// declares a region, OTLP export requires the collector to declare the same region.
+	// Both empty keeps the previous behaviour.
+	DeploymentRegion string
+	TelemetryRegion  string
 }
+
+var regionPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
 // AIShutdownTimeout is how long a stopping API waits for its running requests when the AI builder is configured: the 70 s a creation can
 // hold its request, and ten seconds more. Without the AI builder the wait is ten seconds. SHUTDOWN_TIMEOUT overrides both, and the
@@ -160,6 +167,13 @@ func Load(getenv func(string) string) (Config, error) {
 		if c.Environment == "production" && strings.Contains(c.ServiceTokenKeyFile, ".local/") {
 			return c, fmt.Errorf("production requires an operator-managed service token key")
 		}
+	}
+	c.DeploymentRegion, c.TelemetryRegion = getenv("DEPLOYMENT_REGION"), getenv("TELEMETRY_REGION")
+	if (c.DeploymentRegion != "" && !regionPattern.MatchString(c.DeploymentRegion)) || (c.TelemetryRegion != "" && !regionPattern.MatchString(c.TelemetryRegion)) {
+		return c, fmt.Errorf("DEPLOYMENT_REGION and TELEMETRY_REGION must be lower-case region labels")
+	}
+	if c.TelemetryRegion != "" && c.DeploymentRegion == "" {
+		return c, fmt.Errorf("TELEMETRY_REGION requires DEPLOYMENT_REGION")
 	}
 	c.AuthIssuer = getenv("AUTH_ISSUER")
 	c.AuthAudience = getenv("AUTH_AUDIENCE")

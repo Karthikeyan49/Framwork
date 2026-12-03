@@ -96,6 +96,9 @@ type Service struct {
 	ApplyFn  ApplyPatch
 	DeriveFn DeriveSensitive
 	Now      func() time.Time
+	// ProviderRegion is the configured provider's region (ai-provider-v2), or "" when the
+	// configuration does not declare one (ADR073).
+	ProviderRegion string
 }
 
 // NewService composes a Service with the production pure functions.
@@ -119,6 +122,7 @@ func (s *Service) now() time.Time {
 // Typed refusals of the human-facing steps. The HTTP layer maps them (ADR104 A7).
 var (
 	ErrNoDraft               = errors.New("ai: the application has no draft")
+	ErrResidency             = errors.New("ai: the provider region is outside the tenant's home region")
 	ErrDraftChanged          = errors.New("ai: the draft moved")
 	ErrNotReady              = errors.New("ai: the proposal is not ready")
 	ErrAlreadyDecided        = errors.New("ai: the proposal was already decided")
@@ -245,6 +249,15 @@ func (s *Service) Admit(ctx context.Context, q postgres.Executor, a tenant.Acces
 	}
 	if (in.Kind != ProposalPatch && in.Kind != ProposalRequirements) || in.App == "" || !validRequestText(in.Request) {
 		return nil, &PortError{Kind: ErrInvalidRequest}
+	}
+	// Residency is checked before anything is reserved or stored: a refused request leaves
+	// no PENDING row, spends no budget and never reaches the provider (ADR073).
+	residency, found, err := (tenant.Store{}).Residency(ctx, q, a)
+	if err != nil {
+		return nil, err
+	}
+	if err = ResidencyDecision(s.ProviderRegion, residency, found); err != nil {
+		return nil, err
 	}
 	st := Store{}
 	head, err := st.Head(ctx, q, a, in.App)
@@ -639,4 +652,15 @@ func (o Outcome) Attempts() []Attempt {
 		return o.Requirements.Attempts
 	}
 	return nil
+}
+
+// ResidencyDecision is the AI route's residency rule (ADR073). A tenant without a residency
+// row, or one that allows cross-region AI processing, is unaffected. Otherwise the provider
+// must declare the tenant's home region; an undeclared region (ai-provider-v1) is refused,
+// because it cannot be shown to be inside the home region.
+func ResidencyDecision(providerRegion string, r tenant.Residency, found bool) error {
+	if !found || r.AICrossRegion || providerRegion != "" && providerRegion == r.HomeRegion {
+		return nil
+	}
+	return refuse(ErrResidency)
 }

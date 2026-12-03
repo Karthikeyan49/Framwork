@@ -36,6 +36,7 @@ func newAI(c config.Config, registry *metadata.Registry, db *sql.DB, logger *slo
 		return access.AIConfig{}, nil, errors.New("AI provider unavailable")
 	}
 	service := ai.NewService(ai.NewGateway(provider, ai.Options{MaxAttempts: cfg.MaxAttempts}), registry, ai.LimitsOf(cfg))
-	logger.Info("AI builder enabled", "kind", cfg.Kind, "model", cfg.Model, "config_sha256", hash, "mode", "preview")
+	service.ProviderRegion = cfg.Region
+	logger.Info("AI builder enabled", "kind", cfg.Kind, "model", cfg.Model, "region", cfg.Region, "config_sha256", hash, "mode", "preview")
 	return access.AIConfig{Service: service}, func(ctx context.Context) error { return (ai.Store{}).Ready(ctx, db) }, nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/Karthikeyan49/Framwork/internal/audit"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/jobs"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
@@ -208,6 +209,7 @@ func (w Worker) step(ctx context.Context, lease jobs.WorkflowLease, dispatch **t
 		return w.save(ctx, q, a, &x, lease, entry, "advanced", step, result)
 	})
 	if err == nil && writeDenied {
+		observability.EntitlementDenied(ctx, observability.SurfaceWorkflow)
 		return tenant.ErrWriteEntitlement
 	}
 	var failed activityFailure

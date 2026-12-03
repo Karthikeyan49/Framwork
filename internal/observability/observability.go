@@ -25,7 +25,14 @@ type Providers struct {
 	logger  *slog.Logger
 }
 
+// Start is StartRegional without a residency configuration (every attribute is exported).
 func Start(ctx context.Context, service, environment, endpoint string, logger *slog.Logger) (*Providers, error) {
+	return StartRegional(ctx, service, environment, endpoint, Residency{}, logger)
+}
+
+// StartRegional initializes telemetry. When the residency configuration restricts the
+// collector (ADR073), both OTLP signals stay in process.
+func StartRegional(ctx context.Context, service, environment, endpoint string, residency Residency, logger *slog.Logger) (*Providers, error) {
 	// The OpenTelemetry libraries log on their own, to standard error, and the exporters hand that logger the raw value of a malformed
 	// OTEL_EXPORTER_OTLP_* variable when they are made (TF-08); the SDK reports a malformed OTEL_TRACES_SAMPLER or OTEL_RESOURCE_ATTRIBUTES to the error
 	// handler, which prints it with the standard logger until one is installed (FU-03). Both are replaced before anything is made. The SDK of the automatic
@@ -36,6 +43,10 @@ func Start(ctx context.Context, service, environment, endpoint string, logger *s
 	res := resource.NewSchemaless(semconv.ServiceName(service), semconv.DeploymentEnvironmentName(environment))
 	traces := []trace.TracerProviderOption{trace.WithResource(res), trace.WithSampler(trace.ParentBased(trace.TraceIDRatioBased(0.1)))}
 	metrics := []metric.Option{metric.WithResource(res)}
+	if endpoint != "" && residency.Restricted() {
+		logger.Info("telemetry export disabled by residency", "deployment_region", residency.DeploymentRegion, "telemetry_region", residency.TelemetryRegion)
+		endpoint = ""
+	}
 	if endpoint != "" {
 		// Explicit signal URLs fix scheme/path and override INSECURE environment
 		// defaults. HTTPS configuration must never silently export over plaintext.

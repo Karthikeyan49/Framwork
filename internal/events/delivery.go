@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/Karthikeyan49/Framwork/internal/audit"
 	"github.com/Karthikeyan49/Framwork/internal/identity"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/jobs"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/policy"
@@ -221,6 +222,7 @@ func (c Consumer) Consume(ctx context.Context, p Pointer) error {
 		return nil
 	})
 	if err == nil && writeDenied {
+		observability.EntitlementDenied(ctx, observability.SurfaceEvent)
 		return tenant.ErrWriteEntitlement
 	}
 	return err

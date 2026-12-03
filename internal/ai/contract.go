@@ -24,8 +24,11 @@ const (
 	PatchProposalVersion       = "ai-patch-proposal-v1"
 	RequirementProposalVersion = "ai-requirement-proposal-v1"
 	ProviderConfigVersion      = "ai-provider-v1"
-	ContextVersion             = "ai-context-v1"
-	TemplateVersion            = "ai-templates-v1"
+	// ProviderConfigRegionVersion is ai-provider-v1 plus a required provider region (ADR073):
+	// the AI route refuses a tenant whose home region differs unless the tenant allows it.
+	ProviderConfigRegionVersion = "ai-provider-v2"
+	ContextVersion              = "ai-context-v1"
+	TemplateVersion             = "ai-templates-v1"
 )
 
 // Server-side ceilings. None of them is caller-controlled; configuration may

@@ -1,0 +1,25 @@
+# DR drill restore target (ADR073; docs/operations/DR_DRILL_RUNBOOK.md): a fresh, separate
+# Compose project with its own volume and port. scripts/dr-drill.sh fills the volume with the
+# decrypted base backup and WAL before the first start; PostgreSQL then performs archive
+# recovery to the end of the shipped WAL and promotes. No credential is configured here: the
+# restored cluster carries the source's roles, and the drill connects over the local socket.
+name: framework-dr
+services:
+  postgres:
+    image: postgres:18.6
+    command:
+      - postgres
+      - -c
+      - archive_mode=off
+      - -c
+      - restore_command=cp /var/lib/postgresql/walrestore/%f %p
+    ports: ["127.0.0.1:${DR_RESTORE_PORT:-55432}:5432"]
+    volumes:
+      - drpgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 300
+volumes:
+  drpgdata:

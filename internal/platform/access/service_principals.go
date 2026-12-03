@@ -13,6 +13,7 @@ import (
 
 	"github.com/Karthikeyan49/Framwork/internal/audit"
 	"github.com/Karthikeyan49/Framwork/internal/identity"
+	"github.com/Karthikeyan49/Framwork/internal/observability"
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/platform/traffic"
@@ -309,12 +310,15 @@ type serviceTokenRequest struct {
 // applies only after the signature verified. Consumption, live authority and
 // audit commit together before the token is returned.
 func (a API) exchangeServiceToken(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	if a.rateRejected(w, r, a.Traffic.Peer(r.Context(), r.RemoteAddr)) ||
 		a.rateRejected(w, r, a.Traffic.Invalid(r.Context(), r.RemoteAddr)) {
+		observability.ServiceTokenExchange(ctx, observability.OutcomeRateLimited)
 		return
 	}
 	if a.Audit == nil || a.DB == nil || a.ServiceTokens == nil {
+		observability.ServiceTokenExchange(ctx, observability.OutcomeUnavailable)
 		httpserver.Error(w, r, 503, "identity_unavailable", "Identity service is not configured")
 		return
 	}
@@ -323,14 +327,16 @@ func (a API) exchangeServiceToken(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, serviceExchangeBytes)
 	if !tenant.ValidID(tenantID) || readDataCommand(r, &input) != nil || input.GrantType != "client_credentials" ||
 		input.AssertionType != identity.ServiceAssertionType || input.Assertion == "" {
+		observability.ServiceTokenExchange(ctx, observability.OutcomeDenied)
 		httpserver.Error(w, r, 400, "invalid_client_assertion_request", "Invalid client assertion request")
 		return
 	}
-	ctx := r.Context()
 	var token string
+	var refused string
 	var subjectDecision traffic.Decision
 	err := a.transaction(ctx, func(ctx context.Context, q postgres.Executor) error {
 		token = ""
+		refused = observability.OutcomeDenied
 		evidence := audit.Entry{Action: "authentication.denied", Resource: "identity", PolicyVersion: policy.Version,
 			RequestID: httpserver.RequestID(ctx), TraceID: trace.SpanContextFromContext(ctx).TraceID().String()}
 		assertion, err := a.ServiceTokens.VerifyAssertion(ctx, q, tenantID, input.Assertion)
@@ -368,6 +374,7 @@ func (a API) exchangeServiceToken(w http.ResponseWriter, r *http.Request) {
 		issued, err := a.ServiceTokens.Issue(ctx, q, assertion)
 		if errors.Is(err, identity.ErrUnauthenticated) {
 			evidence.Action = "service_principals.assertion_replayed"
+			refused = observability.OutcomeReplayed
 			return a.Audit.Append(ctx, q, evidence)
 		}
 		if err != nil {
@@ -381,17 +388,21 @@ func (a API) exchangeServiceToken(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errServiceRateLimited) {
+		observability.ServiceTokenExchange(ctx, observability.OutcomeRateLimited)
 		a.rateRejected(w, r, subjectDecision)
 		return
 	}
 	if err != nil {
+		observability.ServiceTokenExchange(ctx, observability.OutcomeUnavailable)
 		httpserver.Error(w, r, 503, "service_unavailable", "Service token issuance is unavailable")
 		return
 	}
 	if token == "" {
+		observability.ServiceTokenExchange(ctx, refused)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="framework"`)
 		httpserver.Error(w, r, 401, "invalid_client", "The client assertion is not valid")
 		return
 	}
+	observability.ServiceTokenExchange(ctx, observability.OutcomeIssued)
 	httpserver.JSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(identity.ServiceTokenLifetime / time.Second)})
 }

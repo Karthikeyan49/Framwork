@@ -1,0 +1,25 @@
+# DR drill overlay (ADR073; docs/operations/DR_DRILL_RUNBOOK.md): continuous WAL archiving on
+# the source stack. scripts/dr-drill.sh applies it for the drill and recreates the container
+# without it afterwards; the pgdata volume is kept. archive_command copies to a temporary name
+# first so the shipper never reads a half-copied segment. The archive directory sits outside
+# PGDATA on the same volume: it is not off-host until the shipper has encrypted and moved it,
+# which is why the RPO is archive_timeout plus the shipping interval.
+services:
+  postgres:
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=${DR_ARCHIVE_TIMEOUT:-60}
+      - -c
+      - >-
+        archive_command=mkdir -p /var/lib/postgresql/dr-wal-${DR_RUN_ID:?run the drill script} &&
+        if test -f /var/lib/postgresql/dr-wal-${DR_RUN_ID}/%f; then
+          cmp -s %p /var/lib/postgresql/dr-wal-${DR_RUN_ID}/%f;
+        else
+          cp %p /var/lib/postgresql/dr-wal-${DR_RUN_ID}/%f.tmp &&
+          mv /var/lib/postgresql/dr-wal-${DR_RUN_ID}/%f.tmp /var/lib/postgresql/dr-wal-${DR_RUN_ID}/%f;
+        fi
