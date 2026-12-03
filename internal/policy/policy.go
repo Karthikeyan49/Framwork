@@ -20,8 +20,9 @@ import (
 // roles) and owner/admin ai.propose and ai.apply (ADR104 A6); M17 (v12) adds
 // owner/admin bundles.export, bundles.import and records.export (ADR077).
 // M16a (v13) adds owner/admin erp.read and erp.manage on the tenant ERP foundations (ADR074).
-// Retained evidence keeps its original version.
-const Version = "m16-native-v13"
+// M16b (v16) adds owner/admin accounting.read/post/manage and inventory.read/move/manage
+// on the ERP domain packs (ADR075). Retained evidence keeps its original version.
+const Version = "m16-native-v16"
 
 type Resource struct{ TenantID, Type, OwnerID, AppID, EntityID, FieldID, RecordID, RuleID, WorkflowID string }
 type Subject struct {
@@ -113,6 +114,13 @@ func permits(actor, tenantID string, roles []string, action string, resource Res
 			}
 		case "teams.read", "teams.manage":
 			if resource.Type == "team" && (role == "owner" || role == "admin") {
+				return true
+			}
+		case "accounting.read", "accounting.post", "accounting.manage", "inventory.read", "inventory.move", "inventory.manage":
+			// ADR075: the accounting and inventory packs are tenant-wide books;
+			// administrators by default, custom roles may be granted them (never
+			// post, move or manage to a role named viewer).
+			if resource.Type == "erp" && resource.AppID == "" && (role == "owner" || role == "admin") {
 				return true
 			}
 		case "erp.read", "erp.manage":

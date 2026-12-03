@@ -65,6 +65,27 @@ type ServiceGrant struct {
 // "post" (ADR074) assigns the post-time numbers and FX snapshots of a record.
 var ServiceActions = []string{"query", "create", "update", "patch", "delete", "post"}
 
+// ServicePackGrants (ADR075) are the only allow-list entries outside the record
+// routes: the governed way for an application's unattended work to ask the typed
+// ERP engines for a posting or a stock movement. They are exact tuples, never
+// patterns, and they still only narrow the principal's live role (the role must
+// hold accounting.post or inventory.move). Configuration (chart of accounts,
+// periods, items, valuation policy) is never reachable by a principal.
+var ServicePackGrants = []ServiceGrant{
+	{AppID: "erp.accounting", EntityID: "entity.journal", Action: "post"},
+	{AppID: "erp.inventory", EntityID: "entity.movement", Action: "create"},
+	{AppID: "erp.inventory", EntityID: "entity.reservation", Action: "create"},
+}
+
+func servicePackGrant(g ServiceGrant) bool {
+	for _, p := range ServicePackGrants {
+		if g == p {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidServiceGrants checks a bounded, duplicate-free allow-list.
 func ValidServiceGrants(grants []ServiceGrant) bool {
 	if len(grants) == 0 || len(grants) > 64 {
@@ -76,7 +97,14 @@ func ValidServiceGrants(grants []ServiceGrant) bool {
 		for _, action := range ServiceActions {
 			known = known || g.Action == action
 		}
-		if !known || seen[g] || len(g.AppID) > 160 || !serviceApp.MatchString(g.AppID) || len(g.EntityID) > 160 || !serviceEntity.MatchString(g.EntityID) {
+		if seen[g] {
+			return false
+		}
+		if servicePackGrant(g) {
+			seen[g] = true
+			continue
+		}
+		if !known || len(g.AppID) > 160 || !serviceApp.MatchString(g.AppID) || len(g.EntityID) > 160 || !serviceEntity.MatchString(g.EntityID) {
 			return false
 		}
 		seen[g] = true

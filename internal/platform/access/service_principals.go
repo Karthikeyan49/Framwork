@@ -41,7 +41,9 @@ var servicePOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/(service-token|
 var errServiceRateLimited = errors.New("service principal rate limited")
 
 // serviceRecordRoute is the closed set of routes a principal may call: record
-// query and command on an allow-listed entity, and its own command receipts.
+// query and command on an allow-listed entity, its own command receipts, and
+// (ADR075) the ERP engine posting, movement and reservation routes under the
+// exact identity.ServicePackGrants.
 // Everything else (administration, metadata, roles, teams, workflows, releases,
 // AI, datasets, sandboxes, the tenant access probe) is refused before policy.
 type serviceAllowList interface {
@@ -66,6 +68,17 @@ func serviceRecordRoute(r *http.Request, user serviceAllowList) bool {
 				return true
 			}
 		}
+	case accJournalCreate, accJournalPost, accJournalReverse, accJournal:
+		// ADR075: an application's unattended work may ask the accounting engine
+		// for postings (and read back the journals) under the exact pack grant;
+		// settings, accounts, periods and reports stay administration.
+		return user.AllowsServiceAction("erp.accounting", "entity.journal", "post")
+	case invMovementCreate, invMovement:
+		return user.AllowsServiceAction("erp.inventory", "entity.movement", "create")
+	case invReserve, invReserveRelease:
+		return user.AllowsServiceAction("erp.inventory", "entity.reservation", "create")
+	case invStock:
+		return user.AllowsServiceAction("erp.inventory", "entity.movement", "create") || user.AllowsServiceAction("erp.inventory", "entity.reservation", "create")
 	}
 	return false
 }
