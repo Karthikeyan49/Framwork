@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -40,7 +42,7 @@ func run() error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return fmt.Errorf("operator database unavailable")
 	}
@@ -50,6 +52,9 @@ func run() error {
 		return fmt.Errorf("user provisioning failed")
 	}
 	if err = (tenant.Store{}).Provision(ctx, tx, *tenantID, *tenantName, userID, *role, *membership == "active"); err != nil {
+		if errors.Is(err, tenant.ErrSeatLimit) {
+			return tenant.ErrSeatLimit
+		}
 		return fmt.Errorf("membership provisioning failed; validate values and retain a tenant owner")
 	}
 	if *status == "disabled" {

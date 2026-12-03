@@ -332,6 +332,9 @@ func (DatasetStore) VerifyAdoption(ctx context.Context, q postgres.Executor, a t
 	if state != "ADOPTING" {
 		return Dataset{}, ErrBinding
 	}
+	if err = (tenant.Store{}).RequireWrites(ctx, q, a); err != nil {
+		return Dataset{}, err
+	}
 	var raw []byte
 	var witnessHash string
 	if err = q.QueryRowContext(ctx, `SELECT ir_body,ir_hash FROM runtime.dataset_bindings WHERE tenant_id=$1 AND app_id=$2 AND dataset_id=$3 AND version=1`, a.TenantID(), app, id).Scan(&raw, &witnessHash); err != nil {

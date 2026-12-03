@@ -78,6 +78,11 @@ func (s Store) Signal(ctx context.Context, q postgres.Executor, a tenant.Access,
 	if x.Version >= 1000 {
 		return Instance{}, ErrInvalid
 	}
+	if r.Operation == "approve" || r.Operation == "reject" || r.Operation == "recover" {
+		if e = (tenant.Store{}).RequireWrites(ctx, q, a); e != nil {
+			return Instance{}, e
+		}
+	}
 	var now time.Time
 	if e = q.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 		return Instance{}, e

@@ -64,6 +64,7 @@ func (w Worker) step(ctx context.Context, lease jobs.WorkflowLease, dispatch **t
 	if !w.Store.configured() || w.Store.Activity == nil || lease.Generation < 1 || !tenant.ValidID(lease.Token) {
 		return ErrInvalid
 	}
+	writeDenied := false
 	err := jobs.WithJob(ctx, w.DB, lease.Ticket, func(ctx context.Context, q postgres.Executor, a tenant.Access) error {
 		// The database decision precedes every snapshot read. Identity/routing
 		// admission does not imply business access for a revoked capability.
@@ -89,6 +90,15 @@ func (w Worker) step(ctx context.Context, lease jobs.WorkflowLease, dispatch **t
 				return ErrLease
 			}
 			return e
+		}
+		if e = (tenant.Store{}).RequireWrites(ctx, q, a); e != nil {
+			if !errors.Is(e, tenant.ErrWriteEntitlement) {
+				return e
+			}
+			entry = workflowEvidence(entry, x.Instance, "entitlement_denied", "")
+			entry.Action, entry.Allow = tenant.WriteDeniedCode, false
+			writeDenied = true
+			return w.Store.Audit.Append(ctx, q, entry)
 		}
 		var now time.Time
 		if e = q.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
@@ -197,6 +207,9 @@ func (w Worker) step(ctx context.Context, lease jobs.WorkflowLease, dispatch **t
 		}
 		return w.save(ctx, q, a, &x, lease, entry, "advanced", step, result)
 	})
+	if err == nil && writeDenied {
+		return tenant.ErrWriteEntitlement
+	}
 	var failed activityFailure
 	if errors.As(err, &failed) {
 		return w.recordFailure(ctx, lease, failed)

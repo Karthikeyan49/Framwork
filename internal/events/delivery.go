@@ -146,7 +146,8 @@ func (c Consumer) Consume(ctx context.Context, p Pointer) error {
 	if !ready {
 		return ErrNotReady
 	}
-	return jobs.WithJob(ctx, c.DB, ticket, func(ctx context.Context, q postgres.Executor, a tenant.Access) error {
+	writeDenied := false
+	err = jobs.WithJob(ctx, c.DB, ticket, func(ctx context.Context, q postgres.Executor, a tenant.Access) error {
 		var body []byte
 		var hash string
 		if err := q.QueryRowContext(ctx, `SELECT body,body_hash FROM runtime.event_envelopes WHERE tenant_id=$1::uuid AND id=$2::uuid`, p.TenantID, p.EventID).Scan(&body, &hash); err != nil || hash != p.BodyHash {
@@ -174,6 +175,22 @@ func (c Consumer) Consume(ctx context.Context, p Pointer) error {
 		if !decision.Allow || decision.ID == "" || len(decision.ID) > 64 || decision.Version == "" || len(decision.Version) > 80 || len(decision.Obligations) != 1 || decision.Obligations[0] != "audit" {
 			return ErrDelivery
 		}
+		entry := audit.Entry{TenantID: e.TenantID, ActorID: e.ActorID, Action: "events.consume", Resource: "event", Allow: true, DecisionID: decision.ID, PolicyVersion: decision.Version, RequestID: e.RequestID, TraceID: trace.SpanContextFromContext(ctx).TraceID().String(), State: audit.State{EventID: e.ID, ConsumerID: p.ConsumerID, AggregateSequence: e.AggregateSequence, IRHash: e.IRHash, MetadataApp: e.AppID, MetadataRevision: e.MetadataRevision, EntityID: e.AggregateType, RecordID: e.AggregateID, RecordVersion: e.Payload.RecordVersion}}
+		if err = (tenant.Store{}).RequireWrites(ctx, q, a); err != nil {
+			if !errors.Is(err, tenant.ErrWriteEntitlement) {
+				return err
+			}
+			var receiptHash string
+			err = q.QueryRowContext(ctx, `SELECT body_hash FROM runtime.event_inbox WHERE tenant_id=$1::uuid AND consumer_id=$2 AND event_id=$3::uuid`, e.TenantID, p.ConsumerID, e.ID).Scan(&receiptHash)
+			if errors.Is(err, sql.ErrNoRows) {
+				writeDenied = true
+				entry.Action, entry.Allow = tenant.WriteDeniedCode, false
+				return c.Audit.Append(ctx, q, entry)
+			}
+			if err != nil || receiptHash != p.BodyHash {
+				return ErrDelivery
+			}
+		}
 		result, err := q.ExecContext(ctx, `INSERT INTO runtime.event_inbox(tenant_id,consumer_id,event_id,body_hash) VALUES($1::uuid,$2,$3::uuid,$4) ON CONFLICT DO NOTHING`, e.TenantID, p.ConsumerID, e.ID, p.BodyHash)
 		if err != nil {
 			return err
@@ -193,7 +210,7 @@ func (c Consumer) Consume(ctx context.Context, p Pointer) error {
 					return err
 				}
 			}
-			if err = c.Audit.Append(ctx, q, audit.Entry{TenantID: e.TenantID, ActorID: e.ActorID, Action: "events.consume", Resource: "event", Allow: true, DecisionID: decision.ID, PolicyVersion: decision.Version, RequestID: e.RequestID, TraceID: trace.SpanContextFromContext(ctx).TraceID().String(), State: audit.State{EventID: e.ID, ConsumerID: p.ConsumerID, AggregateSequence: e.AggregateSequence, IRHash: e.IRHash, MetadataApp: e.AppID, MetadataRevision: e.MetadataRevision, EntityID: e.AggregateType, RecordID: e.AggregateID, RecordVersion: e.Payload.RecordVersion}}); err != nil {
+			if err = c.Audit.Append(ctx, q, entry); err != nil {
 				return err
 			}
 		}
@@ -203,6 +220,10 @@ func (c Consumer) Consume(ctx context.Context, p Pointer) error {
 		}
 		return nil
 	})
+	if err == nil && writeDenied {
+		return tenant.ErrWriteEntitlement
+	}
+	return err
 }
 func (c Consumer) Quarantine(ctx context.Context, raw []byte, reason string) error {
 	sum := sha256.Sum256(raw)

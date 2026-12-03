@@ -172,6 +172,11 @@ func (DatasetStore) AdvanceEvolution(ctx context.Context, q postgres.Executor, a
 	if x.State == "READY" || x.State == "ACTIVATED" || x.State == "ABORTED" {
 		return x.Evolution, nil
 	}
+	if x.State == "COPYING" || x.State == "LINKING" {
+		if err := (tenant.Store{}).RequireWrites(ctx, q, a); err != nil {
+			return x.Evolution, err
+		}
+	}
 	rev, hash := x.baseRevision, x.baseHash
 	if x.State == "LINKING" {
 		rev, hash = x.targetRevision, x.targetHash
@@ -309,8 +314,14 @@ func (DatasetStore) FinishEvolution(ctx context.Context, q postgres.Executor, a 
 		return Evolution{}, ErrInvalid
 	}
 	if action == "ACTIVATE" {
-		if _, err := loadEvolution(ctx, q, a, app, ds, id, true); err != nil {
+		x, err := loadEvolution(ctx, q, a, app, ds, id, true)
+		if err != nil {
 			return Evolution{}, err
+		}
+		if x.State != "ACTIVATED" {
+			if err := (tenant.Store{}).RequireWrites(ctx, q, a); err != nil {
+				return Evolution{}, err
+			}
 		}
 	}
 	_, err := q.ExecContext(ctx, `SELECT runtime.finish_evolution($1,$2,$3,$4,$5,$6)`, a.TenantID(), app, ds, id, expected, action)

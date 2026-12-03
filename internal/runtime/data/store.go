@@ -124,6 +124,9 @@ func current(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 // Shared anchor/binding gates fence adoption without serializing independent
 // writers. Record CAS and tenant-inclusive reference FKs protect mutations.
 func lockDataset(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access) error {
+	if err := (tenant.Store{}).RequireWrites(ctx, q, a); err != nil {
+		return err
+	}
 	if err := lockBinding(ctx, q, s, a); err != nil {
 		return err
 	}

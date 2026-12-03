@@ -201,6 +201,9 @@ func workflowStore(engine policy.Engine, writer audit.Writer, lifecycle events.L
 			return workflow.Snapshot{}, workflow.ErrDenied
 		}
 		if err = data.AdmitStart(ctx, q, scope, a); err != nil {
+			if errors.Is(err, tenant.ErrWriteEntitlement) {
+				return workflow.Snapshot{}, err
+			}
 			return workflow.Snapshot{}, workflow.ErrConflict
 		}
 		r, e := record(ctx, q, a, pin, fields)
