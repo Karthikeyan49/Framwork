@@ -19,6 +19,8 @@ import (
 
 // ADR074 tenant ERP foundation routes. Every route is tenant administration under
 // erp.read or erp.manage; service principals never reach them (serviceRecordRoute).
+// ADR075 adds the pack routes of erp_packs.go, of which only the posting,
+// movement and reservation routes admit a principal, under exact pack grants.
 const (
 	erpRoot         = "/v1/tenants/{tenant}/erp"
 	erpCalendars    = "GET " + erpRoot + "/calendars"
@@ -36,16 +38,16 @@ const (
 	erpBodyBytes    = 32768
 )
 
-var erpPatterns = map[string]string{
+var erpPatterns = withPacks(map[string]string{
 	erpCalendars: "erp.read", erpCalendar: "erp.read", erpCalendarPut: "erp.manage", erpCalendarEval: "erp.read",
 	erpSeriesList: "erp.read", erpSeries: "erp.read", erpSeriesPut: "erp.manage", erpNumbers: "erp.read",
 	erpNumberCancel: "erp.manage", erpRatePut: "erp.manage", erpRateGet: "erp.read", erpConvert: "erp.read",
-}
+}, erpPackPatterns)
 
 // erpWriteAction is the specific audit action of each managing route.
-var erpWriteAction = map[string]string{
+var erpWriteAction = withPacks(map[string]string{
 	erpCalendarPut: "erp.calendars.write", erpSeriesPut: "erp.series.write", erpNumberCancel: "erp.numbers.cancel", erpRatePut: "erp.fx_rates.write",
-}
+}, erpPackWriteAction)
 
 // erpPOST is the exact set of ERP POST paths the front door admits a body for.
 var erpPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/erp/(calendars/calendar\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*(/evaluate)?|number-series/[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,7}|numbers/[0-9a-f-]{36}/cancel|fx-rates(/convert)?)$`)
@@ -312,7 +314,7 @@ func (a API) erp(ctx context.Context, q postgres.Executor, r *http.Request, acce
 			Amount erp.Money  `json:"amount"`
 		}{rate, amount}, nil)
 	}
-	return denied(404, "not_found", "Route not found"), nil
+	return a.erpPack(ctx, q, r, access, evidence)
 }
 
 // evaluateCalendar answers one pure calendar question for an explicit date or instant.

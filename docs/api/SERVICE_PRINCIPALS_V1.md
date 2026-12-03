@@ -49,7 +49,10 @@ Create:
 - `expires_at`: optional, future, microsecond precision. After it, no token is
   issued and outstanding tokens stop; the seat stays taken until disable.
 - `allow`: 1-64 unique entries; `action` is `query`, `create`, `update`, `patch`
-  or `delete`. It only narrows the role; it never grants.
+  or `delete` (`post` since ADR074). It only narrows the role; it never grants.
+  ADR075 adds three exact ERP engine entries (no other `erp.*` entry is valid):
+  `erp.accounting`/`entity.journal`/`post`, `erp.inventory`/`entity.movement`/`create`
+  and `erp.inventory`/`entity.reservation`/`create` (see `ERP_PACKS_V1.md`).
 - `credential.algorithm`: `EdDSA` (Ed25519), `ES256` (P-256) or `RS256`
   (2048-4096 bit, e=65537). Only the public key is sent; the canonical DER must
   match. A key already registered anywhere returns `409 service_principal_conflict`.

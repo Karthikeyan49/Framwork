@@ -47,7 +47,7 @@ func TestERPCapabilities(t *testing.T) {
 	if err != nil || !slices.ContainsFunc(contract.Actions, func(a RoleAction) bool { return a.Name == "erp.manage" && a.AllowSupported && !a.ScopeRequired }) {
 		t.Fatal("role contract does not publish erp.manage", err)
 	}
-	if Version != "m16-native-v13" || nativeRevision(t) != 13 {
+	if nativeRevision(t) < 13 {
 		t.Fatal("policy version not advanced for the ERP actions", Version)
 	}
 }

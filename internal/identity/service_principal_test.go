@@ -344,6 +344,9 @@ func TestValidServiceGrants(t *testing.T) {
 	if !ValidServiceGrants(ok) {
 		t.Fatal("valid allow-list refused")
 	}
+	if !ValidServiceGrants(append(append([]ServiceGrant(nil), ServicePackGrants...), ok...)) {
+		t.Fatal("ERP pack grants refused")
+	}
 	many := make([]ServiceGrant, 65)
 	for i := range many {
 		many[i] = ServiceGrant{"app.billing", "entity.e" + strings.Repeat("x", i+1), "query"}
@@ -355,6 +358,12 @@ func TestValidServiceGrants(t *testing.T) {
 		"admin action": {{"app.billing", "entity.invoice", "share"}},
 		"bad app":      {{"billing", "entity.invoice", "create"}},
 		"too many":     many,
+		// ADR075: only the exact engine tuples; no other erp.* app, entity or action.
+		"pack action": {{"erp.accounting", "entity.journal", "create"}},
+		"pack entity": {{"erp.accounting", "entity.account", "post"}},
+		"pack app":    {{"erp.payroll", "entity.journal", "post"}},
+		"pack config": {{"erp.inventory", "entity.item", "create"}},
+		"pack dup":    {ServicePackGrants[0], ServicePackGrants[0]},
 	} {
 		if ValidServiceGrants(grants) {
 			t.Errorf("%s accepted", name)
