@@ -62,7 +62,8 @@ type ServiceGrant struct {
 }
 
 // ServiceActions are the record operations an allow-list can name.
-var ServiceActions = []string{"query", "create", "update", "patch", "delete"}
+// "post" (ADR074) assigns the post-time numbers and FX snapshots of a record.
+var ServiceActions = []string{"query", "create", "update", "patch", "delete", "post"}
 
 // ValidServiceGrants checks a bounded, duplicate-free allow-list.
 func ValidServiceGrants(grants []ServiceGrant) bool {

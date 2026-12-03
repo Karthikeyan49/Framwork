@@ -87,7 +87,8 @@ func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e
 	sort.Strings(keys)
 	for _, id := range keys {
 		f, ok := field(e, id)
-		if !ok || f.CoreID {
+		// Numbering and FX values are assigned only by create/post (ADR074).
+		if !ok || f.CoreID || compiler.SystemAssigned(f) {
 			return Record{}, ErrInvalid
 		}
 	}

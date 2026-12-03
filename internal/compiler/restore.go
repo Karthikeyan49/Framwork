@@ -59,6 +59,9 @@ func Restore(raw []byte, expectedHash string, supportedIR []string) (Program, er
 			return Program{}, errors.New("invalid stored composite uniqueness version")
 		}
 	}
+	if validatePosting(ir.Application, ir.Entities) != nil {
+		return Program{}, errors.New("invalid stored posting contract")
+	}
 	if validateStoredRules(ir) != nil {
 		return Program{}, errors.New("stored rule model disagrees with application")
 	}
@@ -111,7 +114,7 @@ func validateStoredEntities(ir IR) error {
 			}
 			values := append([]string{}, f.EnumValues...)
 			sort.Strings(values)
-			entity.Fields = append(entity.Fields, Field{ID: id, Label: fd.Label, Type: f.Type, Required: f.Required, CoreID: core, EnumValues: values, Currency: f.Currency, ReferenceTo: f.ReferenceTo, Unique: f.Unique})
+			entity.Fields = append(entity.Fields, Field{ID: id, Label: fd.Label, Type: f.Type, Required: f.Required, CoreID: core, EnumValues: values, Currency: f.Currency, ReferenceTo: f.ReferenceTo, Unique: f.Unique, Numbering: f.Numbering, FX: f.FX})
 		}
 		sort.Slice(entity.Fields, func(i, j int) bool { return entity.Fields[i].ID < entity.Fields[j].ID })
 		derived = append(derived, entity)

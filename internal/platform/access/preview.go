@@ -275,7 +275,7 @@ func (a API) recordCommand(ctx context.Context, q postgres.Executor, u identity.
 	if err != nil || record.Replayed {
 		return record, err
 	}
-	eventType := map[string]string{"create": "record.created", data.CreateAndStart: "record.created", "update": "record.updated", "patch": "record.updated", "delete": "record.deleted"}[command.Operation]
+	eventType := map[string]string{"create": "record.created", data.CreateAndStart: "record.created", "update": "record.updated", "patch": "record.updated", data.Post: "record.updated", "delete": "record.deleted"}[command.Operation]
 	intent, err := a.appendRecordEvent(ctx, q, access, scope, entity, record, eventType, evidence)
 	if err != nil {
 		return data.Record{}, recordEffectsError{err}
@@ -313,6 +313,11 @@ func previewDataReply(result any, err error) (reply, error) {
 			return reply{}, &requestRejection{response: denied(409, "dataset_conflict", "Select the active dataset binding before retrying")}
 		case "42501":
 			return reply{}, &requestRejection{response: denied(403, "forbidden", "Data access is denied")}
+		case "23505":
+			// ADR074: a series format change that would repeat an issued number fails closed.
+			if databaseError.TableName == "erp_document_numbers" {
+				return reply{}, &requestRejection{response: denied(409, "numbering_conflict", "The number series would repeat an issued number; correct the series before posting")}
+			}
 		}
 	}
 	switch {
@@ -334,6 +339,8 @@ func previewDataReply(result any, err error) (reply, error) {
 		return denied(409, "command_conflict", "This command key already identifies a different request"), nil
 	case errors.Is(err, data.ErrNotFound):
 		return denied(404, "not_found", "Record not found"), nil
+	case errors.Is(err, data.ErrPostingUnavailable):
+		return denied(422, "posting_unavailable", "The number series, calendar or FX rate this posting needs is not configured"), nil
 	default:
 		return reply{}, err
 	}

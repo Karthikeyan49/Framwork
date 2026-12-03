@@ -109,6 +109,10 @@ type State struct {
 	// Record export evidence (ADR077 section 5): the number of records one export page returned.
 	// Record ids and values are never audit fields.
 	ExportedRecords int64 `json:"exported_records,omitempty"`
+	// ERP foundation evidence (ADR074): the series, calendar, number or rate
+	// identifier and its revision. Never a rate value, number text or reason text.
+	ERPObject   string `json:"erp_object,omitempty"`
+	ERPRevision int64  `json:"erp_revision,omitempty"`
 }
 type Entry struct {
 	ActorID, TenantID, Action, Resource, DecisionID, PolicyVersion, RequestID, TraceID string
@@ -174,6 +178,9 @@ func encodeEntry(e Entry) ([]any, error) {
 	}
 	if e.State.ExportedRecords < 0 || e.State.ExportedRecords > 100 {
 		return nil, errors.New("invalid export evidence")
+	}
+	if len(e.State.ERPObject) > 160 || e.State.ERPRevision < 0 || e.State.ERPRevision > 1000000 {
+		return nil, errors.New("invalid ERP evidence")
 	}
 	if len(e.State.CommandKey) > 36 {
 		return nil, errors.New("invalid command evidence")

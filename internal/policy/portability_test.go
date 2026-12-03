@@ -54,7 +54,7 @@ func TestPortabilityCapabilities(t *testing.T) {
 			t.Fatalf("viewer granted %s", action)
 		}
 	}
-	if Version != "m17-native-v12" || nativeRevision(t) != 12 {
+	if nativeRevision(t) < 12 {
 		t.Fatal("policy version not advanced for the portability actions", Version)
 	}
 }

@@ -49,6 +49,8 @@ func POSTBodyLimit(path string) int64 {
 		return witnessRequestBytes
 	case bundleImportPOST.MatchString(path):
 		return importRequestBytes
+	case erpPOST.MatchString(path):
+		return erpBodyBytes
 	default:
 		return 1 << 20
 	}

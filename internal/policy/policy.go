@@ -19,8 +19,9 @@ import (
 // reject), releases.activate and releases.rollback; M14 (v11) adds ai.read (all
 // roles) and owner/admin ai.propose and ai.apply (ADR104 A6); M17 (v12) adds
 // owner/admin bundles.export, bundles.import and records.export (ADR077).
+// M16a (v13) adds owner/admin erp.read and erp.manage on the tenant ERP foundations (ADR074).
 // Retained evidence keeps its original version.
-const Version = "m17-native-v12"
+const Version = "m16-native-v13"
 
 type Resource struct{ TenantID, Type, OwnerID, AppID, EntityID, FieldID, RecordID, RuleID, WorkflowID string }
 type Subject struct {
@@ -112,6 +113,13 @@ func permits(actor, tenantID string, roles []string, action string, resource Res
 			}
 		case "teams.read", "teams.manage":
 			if resource.Type == "team" && (role == "owner" || role == "admin") {
+				return true
+			}
+		case "erp.read", "erp.manage":
+			// ADR074: number series, calendars, FX rates and the issued-number
+			// ledger are tenant administration; custom roles may be granted them
+			// (erp.manage never to a role named viewer).
+			if resource.Type == "erp" && resource.AppID == "" && (role == "owner" || role == "admin") {
 				return true
 			}
 		case "commands.reconcile":
