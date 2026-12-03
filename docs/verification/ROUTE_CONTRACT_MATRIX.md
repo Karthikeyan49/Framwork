@@ -35,7 +35,7 @@ Columns: **action** is the route-level decision recorded by the recording engine
 | `GET /healthz`, `GET /readyz` | none | | none (access log) | none (body refused) | | httpserver_test.go, smoke.mjs |
 | catch-all `/` | none | | none | | 404 `not_found`; 405 + `Allow: GET, HEAD` only for the two paths above | httpserver_test.go, rejections_test.go |
 | `GET /v1/auth/provider`, `POST /v1/auth/login/start`, `POST /v1/auth/login/complete` | none (origin + cookie + Redis flow) | | **none** | 8192 B, `application/json` exact | one-time flow, consume before exchange | signin_*_test.go, m9r_oidc_test.go, test-signin-e2e |
-| `GET /v1/session` | `identity.session.read` / user (Native only; not in the action catalog) | | `authentication.accepted` / `identity.session.denied` | none | | identity_policy_test.go, m9r_oidc_test.go |
+| `GET /v1/session` | `identity.session.read` / user (Native only; not in the action catalog); each tenant carries its live membership `roles` (descriptive only, ADR071) | | `authentication.accepted` / `identity.session.denied` | none | | identity_policy_test.go, m9r_oidc_test.go |
 | `GET T/access` | `tenant.access` / tenant | | `tenant.access` | none | | 44 files |
 | `GET T/members`, `GET T/members/{id}` | `memberships.read` / membership | | `memberships.read` | none | | m9r_capabilities_test.go, identity_policy_test.go |
 | `GET T/metadata/{app}/versions`, `.../versions/{rev}` | `metadata.read` / metadata | | `metadata.read` | none | `?before=N` | 45 files |
