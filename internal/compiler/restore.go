@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -53,6 +54,11 @@ func Restore(raw []byte, expectedHash string, supportedIR []string) (Program, er
 	if ir.IRVersion == LargeApplicationIRVersion && (ir.Application.SchemaVersion != metadata.LargeApplicationSchemaVersion || ir.CompilerVersion != LargeApplicationCompilerVersion) {
 		return Program{}, errors.New("invalid stored large application contract")
 	}
+	for _, e := range ir.Entities {
+		if len(e.Unique) != 0 && ir.IRVersion != LargeApplicationIRVersion {
+			return Program{}, errors.New("invalid stored composite uniqueness version")
+		}
+	}
 	if validateStoredRules(ir) != nil {
 		return Program{}, errors.New("stored rule model disagrees with application")
 	}
@@ -88,7 +94,10 @@ func validateStoredEntities(ir IR) error {
 		if d.Entity == nil {
 			continue
 		}
-		entity := Entity{ID: d.ID, Label: d.Label, Fields: []Field{}}
+		entity := Entity{ID: d.ID, Label: d.Label, Fields: []Field{}, Unique: canonicalUnique(d.Entity.Unique)}
+		if !slices.EqualFunc(d.Entity.Unique, entity.Unique, sameUnique) {
+			return errors.New("noncanonical stored composite uniqueness")
+		}
 		for _, id := range d.Entity.Fields {
 			fd, ok := definitions[id]
 			if !ok || fd.Field == nil || fd.Field.EntityRef != d.ID || used[id] {

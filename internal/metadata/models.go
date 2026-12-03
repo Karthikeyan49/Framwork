@@ -70,6 +70,12 @@ type Definition struct {
 	Tool          *Tool         `json:"tool,omitempty"`
 }
 type Entity struct {
+	Fields []string          `json:"fields"`
+	Unique []CompositeUnique `json:"unique,omitempty"`
+}
+
+type CompositeUnique struct {
+	ID     string   `json:"id"`
 	Fields []string `json:"fields"`
 }
 type Field struct {

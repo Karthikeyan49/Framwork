@@ -189,7 +189,7 @@ func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e
 	if err != nil {
 		return Record{}, err
 	}
-	if err = authorizeUniqueMutation(ctx, q, s, a, e, c.ID, normalized, g, resolve); err != nil {
+	if err = authorizeUniqueMutation(ctx, q, s, a, e, c.ID, normalized, known, before.Records[0].FieldAccess.Masked, g, resolve); err != nil {
 		return Record{}, err
 	}
 	payload := b.bind(string(raw)) + "::jsonb"

@@ -30,7 +30,12 @@ const r016Workflow = "workflow.contact.review"
 
 func r016Setup(t *testing.T) *m9Fixture {
 	t.Helper()
-	return m9SetupDocument(t, func(doc *metadata.Document) {
+	return r016SetupWithUnique(t, "")
+}
+
+func r016SetupWithUnique(t *testing.T, constraint string) *m9Fixture {
+	t.Helper()
+	return m9SetupDocumentBeforeSeed(t, func(doc *metadata.Document) {
 		doc.SchemaVersion = metadata.LargeApplicationSchemaVersion
 		var controls []metadata.Definition
 		for i := range doc.Definitions {
@@ -41,6 +46,9 @@ func r016Setup(t *testing.T) *m9Fixture {
 			}
 			if d.Entity != nil {
 				d.Entity.Fields = append(d.Entity.Fields, "field.contact.decided_by", "field.contact.decided_at")
+				if constraint != "" {
+					d.Entity.Unique = []metadata.CompositeUnique{{ID: constraint, Fields: []string{"field.contact.name", "field.contact.status"}}}
+				}
 			}
 			if w := d.Workflow; w != nil {
 				w.DSLVersion, w.StartOn, w.TimeoutMS = workflow.TenantRoleVersion, "create", 300000
@@ -71,6 +79,10 @@ func r016Setup(t *testing.T) *m9Fixture {
 		doc.Definitions = append(doc.Definitions, controls...)
 		for name, kind := range map[string]string{"decided_by": "string", "decided_at": "datetime"} {
 			doc.Definitions = append(doc.Definitions, metadata.Definition{ID: "field.contact." + name, SchemaVersion: doc.SchemaVersion, Namespace: doc.Namespace, Label: name, Kind: "field", Field: &metadata.Field{EntityRef: "entity.contact", Type: kind}})
+		}
+	}, func(h http.Handler, entity, token string) {
+		if constraint != "" {
+			uniqueReady(t, h, entity+"/unique-constraints/"+constraint, token)
 		}
 	})
 }

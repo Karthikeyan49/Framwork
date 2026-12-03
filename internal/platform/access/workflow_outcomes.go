@@ -13,7 +13,6 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/runtime/data"
 	"github.com/Karthikeyan49/Framwork/internal/runtime/workflow"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (a API) requestWorkflowStore(u identity.User) workflow.Store {
@@ -84,6 +83,7 @@ func (a API) writeApprovalOutcome(ctx context.Context, q postgres.Executor, u id
 	if err == nil {
 		evidence.State.RecordVersion = record.Version
 		_, err = a.appendRecordEvent(ctx, q, access, scope, entity, record, "record.updated", &evidence)
+		return err
 	}
 	if cause := outcomeFailureCause(err); cause != nil {
 		return &workflow.OutcomeFailure{Evidence: evidence, Cause: cause}
@@ -100,8 +100,7 @@ func outcomeFailureCause(err error) error {
 	case errors.Is(err, data.ErrInvalid), errors.Is(err, data.ErrBudget):
 		return workflow.ErrInvalid
 	}
-	var db *pgconn.PgError
-	if errors.As(err, &db) && db.Code == "23505" && db.SchemaName == "runtime" && db.TableName == "unique_claims" && db.ConstraintName == "unique_claim_value" {
+	if _, ok := data.UniqueClaimConflict(err); ok {
 		return workflow.ErrConflict
 	}
 	return nil

@@ -31,6 +31,7 @@ func MatchesStoredSource(p Program, source metadata.Source) bool {
 		d := &doc.Definitions[i]
 		if d.Entity != nil {
 			sort.Strings(d.Entity.Fields)
+			d.Entity.Unique = canonicalUnique(d.Entity.Unique)
 		}
 		if d.Field != nil {
 			sort.Strings(d.Field.EnumValues)

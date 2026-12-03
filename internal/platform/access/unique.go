@@ -12,11 +12,11 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
 )
 
-var uniquePOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(versions/[0-9]+|datasets/[0-9a-f-]{36}/bindings/[0-9]+)/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/unique-constraints/field\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(register|build|abort)$`)
+var uniquePOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(versions/[0-9]+|datasets/[0-9a-f-]{36}/bindings/[0-9]+)/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/unique-constraints/(field|unique)\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(register|build|abort)$`)
 
 func uniqueRequest(ctx context.Context, q postgres.Executor, r *http.Request, s data.Scope, a tenant.Access, engine policy.Engine, g data.Guard, resolve data.ScopeResolver) (reply, error) {
 	e, id := r.PathValue("entity"), r.PathValue("index")
-	if err := data.UniqueAuthority(ctx, engine, e, id, g, resolve); err != nil {
+	if err := data.UniqueAuthority(ctx, q, s, a, engine, e, id, g, resolve); err != nil {
 		return indexReply(data.UniqueConstraint{}, err)
 	}
 	st := data.Store{}
@@ -46,5 +46,10 @@ func uniqueRequest(ctx context.Context, q postgres.Executor, r *http.Request, s 
 		return indexReply(x, err)
 	}
 	x, err := st.BuildUniqueConstraint(ctx, q, s, a, e, id, body.ExpectedGeneration, body.ExpectedCheckpoint)
+	if constraint, ok := data.UniqueClaimConflict(err); ok && constraint != "" {
+		response := denied(409, "index_conflict", "Index request rejected; inspect its checkpoint before retrying")
+		response.constraintID = constraint
+		return reply{}, &requestRejection{response: response}
+	}
 	return indexReply(x, err)
 }
