@@ -58,7 +58,9 @@ func TestEveryToolCallGoesThroughTheGateway(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case "node_modules", ".git", ".tmp", "apps", "docs", "tests":
+			// .local holds the pinned Go toolchain and module cache (gitignored, not
+			// repository code), as .tmp holds scratch files.
+			case "node_modules", ".git", ".tmp", ".local", "apps", "docs", "tests":
 				return filepath.SkipDir
 			}
 			return nil
