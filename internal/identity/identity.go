@@ -20,13 +20,17 @@ import (
 var ErrUnauthenticated = errors.New("authentication required")
 
 // Principal can only be constructed by successful signature/claim verification.
-type Principal struct{ issuer, subject string }
+type Principal struct {
+	issuer, subject string
+	service         *serviceIdentity
+}
 
 func (p Principal) Issuer() string  { return p.issuer }
 func (p Principal) Subject() string { return p.subject }
 
 type User struct {
 	id, name string
+	service  *serviceAuthority
 }
 
 func (u User) ID() string   { return u.id }
@@ -146,7 +150,7 @@ func (v *Verifier) verify(token string) (Principal, int64, error) {
 	if !matched || !v.validTimes(c.Exp, c.Iat, c.Nbf) {
 		return fail()
 	}
-	return Principal{c.Iss, c.Sub}, c.Exp, nil
+	return Principal{issuer: c.Iss, subject: c.Sub}, c.Exp, nil
 }
 
 func (v *Verifier) validTimes(exp, iat, nbf int64) bool {
@@ -207,12 +211,15 @@ func (Store) Resolve(ctx context.Context, tx postgres.Executor, p Principal) (Us
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.auth_issuer','',true),set_config('app.auth_subject','',true),set_config('app.actor_id','',true),set_config('app.tenant_id','',true)`); err != nil {
 		return u, err
 	}
-	if p.issuer == "" || p.subject == "" {
+	if p.issuer == "" || p.subject == "" || (p.issuer == ServiceIssuer && p.service == nil) {
 		return u, ErrUnauthenticated
 	}
 	// Only verified identity claims become transaction-local database context.
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.auth_issuer',$1,true),set_config('app.auth_subject',$2,true)`, p.issuer, p.subject); err != nil {
 		return u, err
+	}
+	if p.service != nil {
+		return liveServicePrincipal(ctx, tx, p)
 	}
 	err := tx.QueryRowContext(ctx, `SELECT id,name FROM iam.users WHERE issuer=$1 AND subject=$2 AND active`, p.issuer, p.subject).Scan(&u.id, &u.name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -225,7 +232,7 @@ func (Store) Resolve(ctx context.Context, tx postgres.Executor, p Principal) (Us
 // successfully. It never grants roles implicitly or accepts token tenant claims.
 func (Store) Provision(ctx context.Context, tx postgres.Executor, issuer, subject, name string, active bool) (string, error) {
 	var id string
-	if issuer == "" || subject == "" || len(subject) > 255 || name == "" || len(name) > 200 {
+	if issuer == "" || issuer == ServiceIssuer || subject == "" || len(subject) > 255 || name == "" || len(name) > 200 {
 		return id, errors.New("invalid user")
 	}
 	err := tx.QueryRowContext(ctx, `INSERT INTO iam.users(issuer,subject,name,active) VALUES($1,$2,$3,$4) ON CONFLICT(issuer,subject) DO UPDATE SET name=excluded.name,active=excluded.active RETURNING id`, issuer, subject, name, active).Scan(&id)

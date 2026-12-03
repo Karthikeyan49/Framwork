@@ -35,6 +35,7 @@ type API struct {
 	Admission        *postgres.Admission
 	Traffic          *traffic.Gate
 	Auth             identity.Authenticator
+	ServiceTokens    *identity.ServiceTokens
 	Policy           policy.Engine
 	PolicyLoader     policy.Loader
 	Audit            audit.Writer
@@ -164,6 +165,9 @@ func (a API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/member-count", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members/{workspace_member}", a.serve)
+	if a.ServiceTokens != nil {
+		a.registerServicePrincipals(mux)
+	}
 	if a.Registry != nil {
 		mux.HandleFunc("GET /v1/tenants/{tenant}/metadata/{app}/versions", a.serve)
 		mux.HandleFunc("GET /v1/tenants/{tenant}/metadata/{app}/versions/{revision}", a.serve)
@@ -264,7 +268,7 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	var prePrincipal identity.Principal
 	preError := identity.ErrUnauthenticated
 	if len(headers) == 1 && strings.HasPrefix(headers[0], "Bearer ") {
-		prePrincipal, preError = a.Auth.Verify(strings.TrimPrefix(headers[0], "Bearer "))
+		prePrincipal, preError = a.ServiceTokens.VerifyBearer(a.Auth, strings.TrimPrefix(headers[0], "Bearer "))
 	}
 	var trafficDecision traffic.Decision
 	if preError != nil {
@@ -274,6 +278,9 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.rateRejected(w, r, trafficDecision) {
 		return
+	}
+	if serviceAdminAction(r.Pattern) != "" || prePrincipal.ServiceTenant() != "" {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	var p identity.Principal
 	authErr := identity.ErrUnauthenticated
@@ -361,7 +368,7 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 			// Recheck valid signatures/time bounds after admission/queue waits and
 			// on each known-aborted retry. No token validity or policy cache.
 			if preError == nil {
-				p, authErr = a.Auth.Verify(strings.TrimPrefix(headers[0], "Bearer "))
+				p, authErr = a.ServiceTokens.VerifyBearer(a.Auth, strings.TrimPrefix(headers[0], "Bearer "))
 			}
 			result, evidence, err := a.perform(ctx, tx, r, p, authErr)
 			rejectedEvidence = evidence
@@ -482,7 +489,7 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 	evidence := audit.Entry{Action: "authentication.denied", Resource: "identity", RequestID: httpserver.RequestID(r.Context()), TraceID: trace.SpanContextFromContext(r.Context()).TraceID().String(), PolicyVersion: policy.Version}
 	unauthenticated := denied(401, "unauthenticated", "Authentication is required")
 	forbidden := denied(403, "forbidden", "Access is denied")
-	if authErr != nil {
+	if authErr != nil || (p.ServiceTenant() != "" && p.ServiceTenant() != r.PathValue("tenant")) {
 		return unauthenticated, evidence, nil
 	}
 	u, err := (identity.Store{}).Resolve(ctx, tx, p)
@@ -533,8 +540,19 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		return reply{}, evidence, err
 	}
 	span.SetAttributes(attribute.String("tenant_id", access.TenantID()))
-	if a.PolicyLoader != nil {
-		engine, err := a.PolicyLoader(ctx, tx, access)
+	serviceAdmin := serviceAdminAction(r.Pattern)
+	if u.IsServicePrincipal() && !serviceRecordRoute(r, u) {
+		evidence.TenantID = access.TenantID()
+		evidence.Action = "service_principals.scope_denied"
+		evidence.Resource = "service_principal"
+		return forbidden, evidence, nil
+	}
+	loader := a.PolicyLoader
+	if loader == nil && (u.IsServicePrincipal() || serviceAdmin != "") {
+		loader = (policy.RoleStore{}).Load
+	}
+	if loader != nil {
+		engine, err := loader(ctx, tx, access)
 		if errors.Is(err, policy.ErrScope) {
 			evidence.Action = "policy.unavailable"
 			evidence.TenantID = access.TenantID()
@@ -553,6 +571,22 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			return reply{}, evidence, err
 		}
 		a.Policy = engine
+	}
+	if serviceAdmin != "" {
+		d := enforce(a.Policy.Decide(ctx, policy.Subject{User: u, Access: access}, "memberships.read",
+			policy.Resource{TenantID: access.TenantID(), Type: "membership"}, policyContext))
+		evidence.TenantID, evidence.Action, evidence.Resource = access.TenantID(), serviceAdmin, "service_principal"
+		d.Allow = d.Allow && isServiceManager(access.Roles())
+		recordDecision(d)
+		if !d.Allow {
+			return forbidden, evidence, nil
+		}
+		result, err := a.administerService(ctx, tx, r, access, &evidence)
+		if result.status >= 400 {
+			evidence.Action += ".rejected"
+			evidence.Allow = false
+		}
+		return result, evidence, err
 	}
 	action, resource := "tenant.access", "tenant"
 	if strings.HasSuffix(r.URL.Path, "/members") || r.Pattern == "GET /v1/tenants/{tenant}/members/{workspace_member}" || r.Pattern == "GET /v1/tenants/{tenant}/member-count" {
@@ -662,6 +696,11 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			var receipt data.Receipt
 			evidence.State.CommandKey = r.PathValue("command")
 			receipt, err = data.CommandReceipt(ctx, tx, access, appID, r.PathValue("command"))
+			if err == nil && receipt.State == "COMMITTED" && !u.AllowsServiceAction(appID, receipt.EntityID, receipt.Operation) {
+				evidence.Action += ".rejected"
+				evidence.Allow = false
+				return forbidden, evidence, nil
+			}
 			result = reply{status: 200, body: receipt}
 		} else if _, ok := releasePatterns[r.Pattern]; ok {
 			result, err = a.release(ctx, tx, r, u, access, &evidence)

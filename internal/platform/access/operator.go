@@ -20,6 +20,8 @@ const (
 	operatorPutEntitlement = "PUT /v1/operator/tenants/{tenant}/entitlements"
 	operatorGetEntitlement = "GET /v1/operator/tenants/{tenant}/entitlements"
 	operatorGetMemberCount = "GET /v1/operator/tenants/{tenant}/member-count"
+	// ADR070 support view: principals, roles, allow-lists and public key fingerprints.
+	operatorGetServicePrincipals = "GET /v1/operator/tenants/{tenant}/service-principals"
 )
 
 var operatorEntitlementPath = regexp.MustCompile(`^/v1/operator/tenants/[0-9a-f-]{36}/entitlements$`)
@@ -34,6 +36,7 @@ func (a OperatorAPI) Register(mux *http.ServeMux) {
 	mux.HandleFunc(operatorPutEntitlement, a.serve)
 	mux.HandleFunc(operatorGetEntitlement, a.serve)
 	mux.HandleFunc(operatorGetMemberCount, a.serve)
+	mux.HandleFunc(operatorGetServicePrincipals, a.serve)
 }
 
 func (OperatorAPI) AcceptsPUT(path string) bool { return operatorEntitlementPath.MatchString(path) }
@@ -65,9 +68,17 @@ func (a OperatorAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var after string
+	if r.Pattern == operatorGetServicePrincipals {
+		var ok bool
+		if after, ok = servicePageAfter(r.URL.RawQuery); !ok {
+			httpserver.Error(w, r, 400, "invalid_page", "Invalid page cursor")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	result, err := a.transaction(ctx, r.Pattern, id, operator, input)
+	result, err := a.transaction(ctx, r.Pattern, id, operator, input, after)
 	if err != nil {
 		httpserver.Error(w, r, 503, "service_unavailable", "Operator transaction outcome is unavailable")
 		return
@@ -79,7 +90,7 @@ func (a OperatorAPI) serve(w http.ResponseWriter, r *http.Request) {
 	httpserver.JSON(w, result.status, result.body)
 }
 
-func (a OperatorAPI) transaction(ctx context.Context, pattern, id, operator string, input entitlementRequest) (reply, error) {
+func (a OperatorAPI) transaction(ctx context.Context, pattern, id, operator string, input entitlementRequest, after string) (reply, error) {
 	tx, err := a.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return reply{}, err
@@ -111,6 +122,9 @@ func (a OperatorAPI) transaction(ctx context.Context, pattern, id, operator stri
 	case operatorGetMemberCount:
 		entry.Action, entry.Resource = "operator.memberships.count", "membership"
 		result.body, err = store.OperatorActiveMemberCount(ctx, tx, id)
+	case operatorGetServicePrincipals:
+		entry.Action, entry.Resource = "operator.service_principals.read", "service_principal"
+		result.body, err = store.OperatorServicePrincipals(ctx, tx, id, after)
 	}
 	if err != nil {
 		entry.Allow = false

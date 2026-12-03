@@ -63,6 +63,8 @@ type State struct {
 	MetadataHash         string `json:"metadata_hash,omitempty"`
 	OperatorRef          string `json:"operator_ref,omitempty"`
 	EntitlementRevision  int64  `json:"entitlement_revision,omitempty"`
+	ServicePrincipalID   string `json:"service_principal_id,omitempty"`
+	ServiceCredentialID  string `json:"service_principal_credential_id,omitempty"`
 	Role                 string `json:"role,omitempty"`
 	UserActive           *bool  `json:"user_active,omitempty"`
 	MembershipActive     *bool  `json:"membership_active,omitempty"`
@@ -142,6 +144,9 @@ func (Postgres) Append(ctx context.Context, tx postgres.Executor, e Entry) error
 const insertEntry = `INSERT INTO audit.entries(actor_id,tenant_id,action,resource,allowed,decision_id,policy_version,request_id,trace_id,state) VALUES`
 
 func encodeEntry(e Entry) ([]any, error) {
+	if !optionalUUID(e.State.ServicePrincipalID) || !optionalUUID(e.State.ServiceCredentialID) {
+		return nil, errors.New("invalid service principal evidence")
+	}
 	if e.State.EntitlementRevision < 0 || e.State.EntitlementRevision > 9007199254740991 {
 		return nil, errors.New("invalid entitlement evidence")
 	}
@@ -192,6 +197,25 @@ func encodeEntry(e Entry) ([]any, error) {
 		return nil, err
 	}
 	return []any{e.ActorID, e.TenantID, e.Action, e.Resource, e.Allow, e.DecisionID, e.PolicyVersion, e.RequestID, e.TraceID, state}, nil
+}
+
+func optionalUUID(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) != 36 {
+		return false
+	}
+	for i, c := range value {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+		} else if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // validPromotionEvidence bounds the ADR103 fields. A rejection note is free

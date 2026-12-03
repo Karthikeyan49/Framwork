@@ -83,7 +83,7 @@ func (Store) Resolve(ctx context.Context, tx postgres.Executor, user identity.Us
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id','',true)`); err != nil {
 		return Access{}, err
 	}
-	if !ValidID(actor) || !ValidID(selected) {
+	if !ValidID(actor) || !ValidID(selected) || (user.IsServicePrincipal() && user.ServiceTenant() != selected) {
 		return Access{}, ErrDenied
 	}
 	var role string
@@ -108,9 +108,10 @@ func (Store) Resolve(ctx context.Context, tx postgres.Executor, user identity.Us
 }
 
 type Member struct {
-	UserID string `json:"user_id"`
-	Role   string `json:"role"`
-	Active bool   `json:"active"`
+	UserID           string `json:"user_id"`
+	Role             string `json:"role"`
+	Active           bool   `json:"active"`
+	ServicePrincipal bool   `json:"service_principal,omitempty"`
 }
 
 // Member does not infer absence from the bounded directory response.
@@ -119,7 +120,7 @@ func (Store) Member(ctx context.Context, tx postgres.Executor, access Access, us
 		return Member{}, ErrDenied
 	}
 	var member Member
-	err := tx.QueryRowContext(ctx, `SELECT user_id,role,active FROM iam.memberships WHERE tenant_id=$1 AND user_id=$2`, access.tenant, user).Scan(&member.UserID, &member.Role, &member.Active)
+	err := tx.QueryRowContext(ctx, `SELECT user_id,role,active,coalesce((to_jsonb(m)->>'is_service_principal')::boolean,false) FROM iam.memberships m WHERE tenant_id=$1 AND user_id=$2`, access.tenant, user).Scan(&member.UserID, &member.Role, &member.Active, &member.ServicePrincipal)
 	return member, err
 }
 
@@ -127,7 +128,7 @@ func (Store) Members(ctx context.Context, tx postgres.Executor, access Access) (
 	if access.actor == "" || access.tenant == "" {
 		return nil, ErrDenied
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT user_id,role,active FROM iam.memberships WHERE tenant_id=$1 ORDER BY user_id LIMIT 100`, access.tenant)
+	rows, err := tx.QueryContext(ctx, `SELECT user_id,role,active,coalesce((to_jsonb(m)->>'is_service_principal')::boolean,false) FROM iam.memberships m WHERE tenant_id=$1 ORDER BY user_id LIMIT 100`, access.tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +136,7 @@ func (Store) Members(ctx context.Context, tx postgres.Executor, access Access) (
 	result := []Member{}
 	for rows.Next() {
 		var m Member
-		if err = rows.Scan(&m.UserID, &m.Role, &m.Active); err != nil {
+		if err = rows.Scan(&m.UserID, &m.Role, &m.Active, &m.ServicePrincipal); err != nil {
 			return nil, err
 		}
 		result = append(result, m)

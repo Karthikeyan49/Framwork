@@ -243,6 +243,13 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	if err != nil {
 		return err
 	}
+	var serviceTokens *identity.ServiceTokens
+	if c.ServiceTokenKeyFile != "" {
+		serviceTokens, err = loadServiceTokens(c.ServiceTokenKeyFile, c.AuthClockSkew)
+		if err != nil {
+			return err
+		}
+	}
 	registry, err := metadata.NewRegistry()
 	if err != nil {
 		return errors.New("metadata schema initialization failed")
@@ -276,7 +283,7 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	if err != nil {
 		return err
 	}
-	accessAPI := access.API{CompilerCatalog: &platformCatalog, ToolCatalog: toolCatalog, DB: db, Admission: admission, Traffic: trafficGate, Auth: auth, Policy: policy.Native{}, PolicyLoader: (policy.RoleStore{}).Load, Audit: audit.Postgres{}, Registry: registry, PreviewEnabled: c.Environment == "development" || c.Environment == "test", WorkflowsEnabled: c.WorkflowsEnabled, AI: aiConfig}
+	accessAPI := access.API{CompilerCatalog: &platformCatalog, ToolCatalog: toolCatalog, DB: db, Admission: admission, Traffic: trafficGate, Auth: auth, ServiceTokens: serviceTokens, Policy: policy.Native{}, PolicyLoader: (policy.RoleStore{}).Load, Audit: audit.Postgres{}, Registry: registry, PreviewEnabled: c.Environment == "development" || c.Environment == "test", WorkflowsEnabled: c.WorkflowsEnabled, AI: aiConfig}
 	signIn := signin.API{Development: c.Environment != "production"}
 	var signInStore *cache.Client
 	if c.OIDC != nil {
@@ -292,7 +299,13 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		defer signIn.Login.Close()
 	}
 	identityProbe := func(ctx context.Context) error {
-		return (identity.Store{}).Ready(ctx, db)
+		if err := (identity.Store{}).Ready(ctx, db); err != nil {
+			return err
+		}
+		if serviceTokens != nil {
+			return serviceTokens.Ready(ctx, db)
+		}
+		return nil
 	}
 	handler := httpserver.Handler(httpserver.Options{Logger: logger, Origins: c.CORSOrigins, Register: func(mux *http.ServeMux) { accessAPI.Register(mux); signIn.Register(mux) }, AllowPOST: func(path string) bool { return accessAPI.AcceptsPOST(path) || signIn.AcceptsPOST(path) }, POSTBodyLimit: access.POSTBodyLimit, ProbeTimeout: c.DependencyTimeout, Probes: map[string]httpserver.Probe{"postgres": func(ctx context.Context) error { return postgres.Ping(ctx, db) }, "redis": redis.Ping, "workflows": func(ctx context.Context) error {
 		if !c.WorkflowsEnabled {
@@ -361,4 +374,18 @@ func Main(ctx context.Context, service string) int {
 		return 1
 	}
 	return 0
+}
+
+// loadServiceTokens reads the ADR070 deployment key. The value is never logged.
+func loadServiceTokens(path string, skew time.Duration) (*identity.ServiceTokens, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("service token key unavailable")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, 257))
+	_ = file.Close()
+	if err != nil {
+		return nil, errors.New("service token key unavailable")
+	}
+	return identity.NewServiceTokens(raw, skew)
 }
