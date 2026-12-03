@@ -51,6 +51,9 @@ type Config struct {
 	// AIProviderFile names an ai-provider-v1 file (ADR104); empty leaves the AI
 	// builder unconfigured (its routes answer 503). A path, never a secret.
 	AIProviderFile string
+	// ServiceTokenKeyFile names a file holding the API replicas' 32-byte
+	// base64url service token key (ADR070). Empty leaves service principals off.
+	ServiceTokenKeyFile string
 }
 
 // AIShutdownTimeout is how long a stopping API waits for its running requests when the AI builder is configured: the 70 s a creation can
@@ -141,6 +144,14 @@ func Load(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("SHUTDOWN_TIMEOUT must be a duration with a unit (for example 30s) from 1s to 5m")
 		}
 		c.ShutdownTimeout = d
+	}
+	if c.ServiceTokenKeyFile = getenv("SERVICE_TOKEN_KEY_FILE"); c.ServiceTokenKeyFile != "" {
+		if len(c.ServiceTokenKeyFile) > 4096 || strings.ContainsRune(c.ServiceTokenKeyFile, 0) {
+			return c, fmt.Errorf("SERVICE_TOKEN_KEY_FILE is invalid")
+		}
+		if c.Environment == "production" && strings.Contains(c.ServiceTokenKeyFile, ".local/") {
+			return c, fmt.Errorf("production requires an operator-managed service token key")
+		}
 	}
 	c.AuthIssuer = getenv("AUTH_ISSUER")
 	c.AuthAudience = getenv("AUTH_AUDIENCE")

@@ -23,7 +23,7 @@ func (a API) workflowTriggers(ctx context.Context, q postgres.Executor, actor id
 		if plan.EntityID != e.EntityID || plan.Trigger != e.Type {
 			continue
 		}
-		if !a.WorkflowsEnabled {
+		if !a.WorkflowsEnabled || actor.IsServicePrincipal() {
 			return workflow.ErrDenied
 		}
 		if _, err := store.Start(ctx, q, access, workflow.Start{DataPin: workflow.DataPin{DatasetID: scope.DatasetID(), BindingVersion: scope.BindingVersion(), DataGeneration: scope.Generation(), DataRevision: boundRevision(scope), DataHash: boundHash(scope)}, IR: p.JSON(), IRHash: p.Hash(), Revision: e.MetadataRevision, WorkflowID: plan.ID, RecordID: e.RecordID, Key: "event:" + e.ID, RequestID: e.RequestID, TraceParent: e.TraceParent, Trigger: e.Type}); err != nil {

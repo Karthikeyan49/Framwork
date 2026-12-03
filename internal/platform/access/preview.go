@@ -133,6 +133,16 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("dataset_id", scope.DatasetID()), attribute.Int64("dataset_binding", scope.BindingVersion()), attribute.Int64("data_schema_generation", 1))
 	}
 	guard := a.recordGuard(u, access, app, evidence, appendCheck)
+	if u.IsServicePrincipal() {
+		primary := r.PathValue("entity")
+		liveGuard := guard
+		guard = func(ctx context.Context, action string, res data.Resource) error {
+			if res.EntityID != primary && !u.AllowsServiceAction(app, res.EntityID, "query") {
+				return data.ErrDenied
+			}
+			return liveGuard(ctx, action, res)
+		}
+	}
 	if r.PathValue("workflow") != "" {
 		return a.previewWorkflow(ctx, q, r, u, access, evidence, scope)
 	}
@@ -200,6 +210,9 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 	} else {
 		var command data.Command
 		if err = readDataCommand(r, &command); err == nil {
+			if !u.AllowsServiceAction(app, entity, command.Operation) {
+				return denied(403, "forbidden", "Service principal operation is outside its allow-list"), nil
+			}
 			if tenant.ValidID(command.Key) {
 				evidence.State.CommandKey = command.Key
 			}
@@ -235,6 +248,9 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 					return reply{}, e
 				}
 				if e = a.workflowTriggers(ctx, q, u, access, scope, intent); e != nil {
+					if u.IsServicePrincipal() && errors.Is(e, workflow.ErrDenied) {
+						return reply{}, &requestRejection{response: denied(403, "forbidden", "Service principal cannot start the matching workflow")}
+					}
 					return reply{}, e
 				}
 			}
