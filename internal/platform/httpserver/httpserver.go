@@ -24,6 +24,7 @@ type Options struct {
 	ProbeTimeout  time.Duration
 	Register      func(*http.ServeMux)
 	AllowPOST     func(string) bool
+	AllowPUT      func(string) bool
 	POSTBodyLimit func(string) int64
 }
 type ErrorResponse struct {
@@ -195,7 +196,9 @@ func middleware(next http.Handler, opts Options) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		// Bodies are accepted only on an explicitly registered write-route allowlist.
-		if (r.ContentLength > 0 || len(r.TransferEncoding) > 0) && !(r.Method == http.MethodPost && opts.AllowPOST != nil && opts.AllowPOST(r.URL.Path)) {
+		allowBody := r.Method == http.MethodPost && opts.AllowPOST != nil && opts.AllowPOST(r.URL.Path) ||
+			r.Method == http.MethodPut && opts.AllowPUT != nil && opts.AllowPUT(r.URL.Path)
+		if (r.ContentLength > 0 || len(r.TransferEncoding) > 0) && !allowBody {
 			Error(w, r, http.StatusRequestEntityTooLarge, "body_not_allowed", "Request bodies are not accepted")
 			return
 		}

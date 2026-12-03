@@ -62,6 +62,7 @@ type State struct {
 	MetadataRevision     int64  `json:"metadata_revision,omitempty"`
 	MetadataHash         string `json:"metadata_hash,omitempty"`
 	OperatorRef          string `json:"operator_ref,omitempty"`
+	EntitlementRevision  int64  `json:"entitlement_revision,omitempty"`
 	Role                 string `json:"role,omitempty"`
 	UserActive           *bool  `json:"user_active,omitempty"`
 	MembershipActive     *bool  `json:"membership_active,omitempty"`
@@ -141,6 +142,9 @@ func (Postgres) Append(ctx context.Context, tx postgres.Executor, e Entry) error
 const insertEntry = `INSERT INTO audit.entries(actor_id,tenant_id,action,resource,allowed,decision_id,policy_version,request_id,trace_id,state) VALUES`
 
 func encodeEntry(e Entry) ([]any, error) {
+	if e.State.EntitlementRevision < 0 || e.State.EntitlementRevision > 9007199254740991 {
+		return nil, errors.New("invalid entitlement evidence")
+	}
 	if e.State.PolicyRevision < 0 || e.State.PolicyRevision > 1e9 || len(e.State.PolicyOperation) > 36 || len(e.State.PolicySubject) > 36 {
 		return nil, errors.New("invalid policy evidence")
 	}

@@ -25,8 +25,8 @@ func (Store) ResolveWorker(ctx context.Context, q postgres.Executor, u identity.
 		}
 		return Access{}, ErrDenied
 	}
-	var valid bool
-	if e := q.QueryRowContext(ctx, `SELECT control.worker_principal() AND iam.worker_identity_scope($1::uuid) AND iam.authenticated_actor()=$2::uuid`, selected, u.ID()).Scan(&valid); e != nil {
+	var valid, entitlements bool
+	if e := q.QueryRowContext(ctx, `SELECT control.worker_principal() AND iam.worker_identity_scope($1::uuid) AND iam.authenticated_actor()=$2::uuid,`+entitlementsInstalled, selected, u.ID()).Scan(&valid, &entitlements); e != nil {
 		return Access{}, e
 	}
 	if !valid {
@@ -39,5 +39,5 @@ func (Store) ResolveWorker(ctx context.Context, q postgres.Executor, u identity.
 	if !ValidRole(role) {
 		return deny()
 	}
-	return Access{u.ID(), selected, []string{role}}, nil
+	return Access{actor: u.ID(), tenant: selected, roles: []string{role}, entitlements: entitlements}, nil
 }

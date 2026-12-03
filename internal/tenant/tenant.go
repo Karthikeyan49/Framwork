@@ -17,10 +17,11 @@ type Summary struct {
 	Name string `json:"name"`
 }
 
-// Access is immutable to consumers and is minted only by database resolution.
+// Access is immutable to consumers and is minted for the resolving transaction.
 type Access struct {
 	actor, tenant string
 	roles         []string
+	entitlements  bool
 }
 
 func (a Access) ActorID() string  { return a.actor }
@@ -91,14 +92,14 @@ func (Store) Resolve(ctx context.Context, tx postgres.Executor, user identity.Us
 	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.tenant_id',$1,true)`, selected); err != nil {
 		return Access{}, err
 	}
-	var matches bool
-	if err = tx.QueryRowContext(ctx, `SELECT iam.tenant_matches_scope($1::uuid)`, selected).Scan(&matches); err != nil {
+	var matches, entitlements bool
+	if err = tx.QueryRowContext(ctx, `SELECT iam.tenant_matches_scope($1::uuid),`+entitlementsInstalled, selected).Scan(&matches, &entitlements); err != nil {
 		return Access{}, err
 	}
 	if !matches {
 		return Access{}, ErrDenied
 	}
-	return Access{actor, selected, []string{role}}, nil
+	return Access{actor: actor, tenant: selected, roles: []string{role}, entitlements: entitlements}, nil
 }
 
 type Member struct {
@@ -152,8 +153,8 @@ func (Store) Provision(ctx context.Context, tx postgres.Executor, tenantID, name
 		return err
 	}
 	var owners int
-	var oldOwner bool
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM iam.memberships WHERE tenant_id=$1 AND role='owner' AND active`, tenantID).Scan(&owners); err != nil {
+	var oldOwner, entitlements bool
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),`+entitlementsInstalled+` FROM iam.memberships WHERE tenant_id=$1 AND role='owner' AND active`, tenantID).Scan(&owners, &entitlements); err != nil {
 		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam.memberships WHERE tenant_id=$1 AND user_id=$2 AND role='owner' AND active)`, tenantID, userID).Scan(&oldOwner); err != nil {
@@ -164,6 +165,11 @@ func (Store) Provision(ctx context.Context, tx postgres.Executor, tenantID, name
 	}
 	if owners == 0 && (!active || role != "owner") {
 		return errors.New("bootstrap requires an active owner")
+	}
+	if active && entitlements {
+		if err := checkSeat(ctx, tx, tenantID, userID); err != nil {
+			return err
+		}
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO iam.memberships(tenant_id,user_id,role,active) VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,user_id) DO UPDATE SET role=excluded.role,active=excluded.active`, tenantID, userID, role, active)
 	return err

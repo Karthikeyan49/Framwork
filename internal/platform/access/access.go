@@ -161,6 +161,7 @@ func (a API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/session", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/access", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members", a.serve)
+	mux.HandleFunc("GET /v1/tenants/{tenant}/member-count", a.serve)
 	mux.HandleFunc("GET /v1/tenants/{tenant}/members/{workspace_member}", a.serve)
 	if a.Registry != nil {
 		mux.HandleFunc("GET /v1/tenants/{tenant}/metadata/{app}/versions", a.serve)
@@ -417,7 +418,9 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 			if u.ID() != rejectedEvidence.ActorID || access.TenantID() != rejectedEvidence.TenantID {
 				return tenant.ErrDenied
 			}
-			if rejectedEvidence.Resource == "workflow" {
+			if rejected.response.code == tenant.WriteDeniedCode {
+				rejectedEvidence.Action = tenant.WriteDeniedCode
+			} else if rejectedEvidence.Resource == "workflow" {
 				rejectedEvidence.Action = "workflows.rejected"
 			} else {
 				rejectedEvidence.Action = strings.TrimSuffix(rejectedEvidence.Action, ".rejected") + ".rejected"
@@ -547,7 +550,7 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		a.Policy = engine
 	}
 	action, resource := "tenant.access", "tenant"
-	if strings.HasSuffix(r.URL.Path, "/members") || r.Pattern == "GET /v1/tenants/{tenant}/members/{workspace_member}" {
+	if strings.HasSuffix(r.URL.Path, "/members") || r.Pattern == "GET /v1/tenants/{tenant}/members/{workspace_member}" || r.Pattern == "GET /v1/tenants/{tenant}/member-count" {
 		action, resource = "memberships.read", "membership"
 	}
 	if strings.Contains(r.URL.Path, "/metadata/") {
@@ -668,6 +671,9 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		} else {
 			result, err = a.preview(ctx, tx, r, u, access, &evidence)
 		}
+		if errors.Is(err, tenant.ErrWriteEntitlement) {
+			return reply{}, evidence, &requestRejection{response: denied(403, tenant.WriteDeniedCode, "The workspace write entitlement does not permit new effects")}
+		}
 		if result.status >= 400 {
 			evidence.Action += ".rejected"
 			evidence.Allow = false
@@ -684,6 +690,10 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 	}
 	var result any
 	if action == "memberships.read" {
+		if r.Pattern == "GET /v1/tenants/{tenant}/member-count" {
+			count, err := ts.ActiveMemberCount(ctx, tx, access)
+			return reply{status: 200, body: count}, evidence, err
+		}
 		if member := r.PathValue("workspace_member"); member != "" {
 			if !tenant.ValidID(member) {
 				return denied(400, "invalid_member", "Invalid member identifier"), evidence, nil
