@@ -81,6 +81,10 @@ func loadToolCatalog(c config.Config) (tools.Catalog, error) {
 }
 
 func Run(ctx context.Context, service string, c config.Config, logger *slog.Logger) error {
+	return run(ctx, service, c, logger, false)
+}
+
+func run(ctx context.Context, service string, c config.Config, logger *slog.Logger, measureLoad bool) error {
 	var serverTLS *httpserver.TLS
 	if service == "framework-api" {
 		var err error
@@ -111,7 +115,11 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		}
 		databaseURL = c.DispatcherDatabaseURL
 	}
-	db, err := postgres.Open(databaseURL)
+	openDB := postgres.Open
+	if measureLoad {
+		openDB = postgres.OpenForLoad
+	}
+	db, err := openDB(databaseURL)
 	if err != nil {
 		return err
 	}
@@ -318,6 +326,9 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		}
 		return signInStore.ReadyLoginFlows(ctx)
 	}, "policy": func(ctx context.Context) error { return (policy.RoleStore{}).Ready(ctx, db, false) }, "events": func(ctx context.Context) error { return events.Ready(ctx, db, "framework_app") }, "identity": identityProbe, "tenant": func(ctx context.Context) error { return (tenant.Store{}).Ready(ctx, db) }, "audit": func(ctx context.Context) error { return (audit.Postgres{}).Ready(ctx, db) }, "data": func(ctx context.Context) error { return (data.Store{}).Ready(ctx, db) }, "metadata": func(ctx context.Context) error { return registry.Ready(ctx, db) }, "ai": aiProbe}})
+	if measureLoad {
+		handler = measureLoadRequests(handler, db)
+	}
 	server := httpserver.New(c.HTTPAddr, handler)
 	listener, err := net.Listen("tcp", c.HTTPAddr)
 	if err != nil {

@@ -45,8 +45,9 @@ var outboundClient = regexp.MustCompile(`http\.Client\{|http\.Transport\{|http\.
 // Every tool call passes the Tool Gateway: the only non-test code that builds a tools.Request and
 // calls an Executor is the workflow tool step (after its tools.invoke and workflows.activity SQL
 // decisions), the only Executor is *Gateway, and the only outbound HTTP clients in the module are
-// the gateway's own and the two separately governed non-tool clients (the AI provider, ADR104, and
-// OIDC sign-in, ADR039). A new client anywhere else fails this test until it is reviewed.
+// the gateway's own, the separately governed AI provider (ADR104) and OIDC sign-in (ADR039),
+// and the synthetic load CLI restricted to literal loopback with redirects refused (ADR078).
+// A new client anywhere else fails this test until it is reviewed.
 func TestEveryToolCallGoesThroughTheGateway(t *testing.T) {
 	root := filepath.Join("..", "..")
 	clients, requests, executors := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -98,7 +99,7 @@ func TestEveryToolCallGoesThroughTheGateway(t *testing.T) {
 		}
 	}
 	// Negative control: the scan is not vacuous, it finds the reviewed sites.
-	expect("outbound HTTP clients", clients, "internal/ai/provider_http.go", "internal/identity/login.go", "internal/tools/executor.go")
+	expect("outbound HTTP clients", clients, "cmd/loadgen/client.go", "internal/ai/provider_http.go", "internal/identity/login.go", "internal/tools/executor.go")
 	expect("tool request sites", requests, "internal/runtime/workflow/tool_step.go")
 	expect("tool executors", executors, "internal/tools/executor.go")
 }

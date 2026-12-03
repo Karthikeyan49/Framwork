@@ -109,6 +109,9 @@ func withRuntime(parent context.Context, db *sql.DB, run func(context.Context, E
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
+		if timing := queryTimingFrom(ctx); timing != nil {
+			cleanup = context.WithValue(cleanup, queryTimingKey{}, timing)
+		}
 		_, roleErr := conn.ExecContext(cleanup, `RESET ROLE`)
 		_, clearErr := conn.ExecContext(cleanup, clearContext)
 		if roleErr != nil || clearErr != nil {

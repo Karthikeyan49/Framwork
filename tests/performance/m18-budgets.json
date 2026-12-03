@@ -1,0 +1,31 @@
+{
+  "status": "proposal",
+  "max_drop_rate": 0.01,
+  "classes": {
+    "record_query": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "record_command": {"p95_ms": 350, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "aggregate": {"p95_ms": 750, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "search": {"p95_ms": 350, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "import": {"p95_ms": 750, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "workflow_create": {"p95_ms": 600, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "workflow_status": {"p95_ms": 300, "max_error_rate": 0.02, "max_db_ms": 1000, "min_successes": 30},
+    "workflow_approve": {"p95_ms": 600, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "document": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "service_exchange": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "service_query": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "large_compile": {"p95_ms": 1500, "max_error_rate": 0.02, "max_db_ms": 1000, "min_successes": 30},
+    "member_count": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "erp_numbers": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "erp_fx": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "erp_calendar": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "journal_list": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "journal_post": {"p95_ms": 750, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "trial_balance": {"p95_ms": 750, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "ledger": {"p95_ms": 750, "max_error_rate": 0.02, "max_db_ms": 1600, "min_successes": 30},
+    "stock": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 1000, "min_successes": 30},
+    "inventory_move": {"p95_ms": 650, "max_error_rate": 0.02, "max_db_ms": 1500, "min_successes": 30},
+    "inventory_movement_read": {"p95_ms": 250, "max_error_rate": 0.01, "max_db_ms": 750, "min_successes": 30},
+    "inventory_reserve": {"p95_ms": 500, "max_error_rate": 0.02, "max_db_ms": 1250, "min_successes": 30},
+    "inventory_release": {"p95_ms": 500, "max_error_rate": 0.02, "max_db_ms": 1250, "min_successes": 30}
+  }
+}

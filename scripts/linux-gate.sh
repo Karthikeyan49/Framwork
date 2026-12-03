@@ -81,10 +81,13 @@ step() {
 	security) if has_target test-security; then run_step security make test-security; else echo "security: no make target yet (M15a not merged)"; fi ;;
 	dr) if has_target dr-drill; then run_step dr make dr-drill; else echo "dr: no make target yet (M15b not merged)"; fi ;;
 	performance)
+		performance_failed=0
 		for t in test-performance test-write-performance test-scalar-performance test-choice-performance test-native-performance test-search-performance test-unique-performance test-aggregate-performance; do
-			run_step "$t" make "$t"
+			run_step "$t" make "$t" || performance_failed=1
 		done
-		if has_target test-load; then run_step load make test-load; else echo "load: no make target yet (M18 not merged)"; fi ;;
+		if has_target test-m18-query-plans; then run_step m18-query-plans make test-m18-query-plans || performance_failed=1; fi
+		if has_target test-load; then run_step load make test-load || performance_failed=1; else echo "load: no make target yet (M18 not merged)"; fi
+		return "$performance_failed" ;;
 	summary) column -t -s "$(printf '\t')" "$RESULTS" 2>/dev/null || cat "$RESULTS" ;;
 	all)
 		preflight || exit 1

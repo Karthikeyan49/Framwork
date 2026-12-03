@@ -58,6 +58,13 @@ test-unique-performance:
 .PHONY: test-aggregate-performance
 test-aggregate-performance:
 	node scripts/with-env.mjs $(GO) test -tags=integration,performance -timeout=20m -count=1 -failfast -run '^TestM9RSQLAggregate(Mapped)?PerformanceFloor$$' -v ./tests/integration
+.PHONY: test-m18-query-plans test-load
+test-m18-query-plans:
+	node scripts/with-env.mjs $(GO) test -p 2 -tags=integration,performance -timeout=10m -count=1 -run '^TestM18(ColdJournalPlans|AssertionExpiryPlan)$$' -v ./tests/integration
+M18_REPORT_DIR ?= .local/m18-report
+M18_LOAD_FLAGS ?=
+test-load:
+	$(GO) run -p 1 ./cmd/loadgen run -gate -out "$(M18_REPORT_DIR)" $(M18_LOAD_FLAGS)
 test: test-unit test-integration
 check: docs-verify
 	./scripts/check-format.sh
@@ -76,6 +83,7 @@ build:
 	$(GO) build -o bin/iam ./cmd/iam
 	$(GO) build -o bin/worker-admin ./cmd/worker-admin
 	$(GO) build -o bin/release-check ./cmd/release-check
+	$(GO) build -o bin/loadgen ./cmd/loadgen
 	$(NPM) run build
 fmt:
 	find cmd internal db contracts tests -name '*.go' -type f -exec "$$($(GO) env GOROOT)/bin/gofmt" -w {} +
