@@ -227,6 +227,9 @@ take precedence. All `VITE_` variables are public; never put secrets in them.
 | --- | --- |
 | APP_ENV | development / test / production |
 | HTTP_ADDR | API listen address; defaults to loopback |
+| HTTP_TLS_CERT_FILE / HTTP_TLS_KEY_FILE | Optional API HTTPS server chain and private key PEM paths; set together |
+| HTTP_TLS_MIN_VERSION | API HTTPS minimum, `1.3` by default; `1.2` enables vetted TLS 1.2 suites |
+| HTTP_TLS_CLIENT_CA_FILE | Optional PEM CA bundle; requires a verified client certificate on every API connection |
 | LOG_LEVEL | debug / info / warn / error |
 | DATABASE_URL | least-privilege application PostgreSQL connection |
 | MIGRATION_DATABASE_URL | separate DDL connection for migration CLI |
@@ -254,8 +257,11 @@ Redis, absent connection passwords, non-HTTPS CORS origins, and insecure telemet
 origins. Runtime readiness also rejects superuser/BYPASSRLS/create-role/create-database
 roles, protected-schema/table owners, DDL privileges and IAM writes. Protected
 identity endpoints independently enforce this runtime-role check. Inject credentials using the deployment's secret manager and verified CA
-trust. Terminate inbound HTTPS at a trusted reverse proxy and restrict the backend
-listener/network to that proxy. Compose is exclusively a local development stack;
+trust. Serve native HTTPS for private service calls or terminate HTTPS at a trusted
+reverse proxy with restricted access to the backend listener. Native TLS applies
+to `/healthz` and `/readyz` on the API port. See the
+[native TLS runbook](docs/operations/R5_IDENTITY_DEPLOYMENT_RUNBOOK.md#native-listener-tls)
+for flags, client trust, rotation and gateway cutover. Compose is exclusively a local development stack;
 its plaintext loopback connections and local credential files are not production
 deployment instructions. No default production credentials, wildcard CORS, remote
 debug ports, request-body logging, or raw SQL/LLM execution endpoints are provided.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"flag"
 	"io"
 	"log/slog"
 	"net"
@@ -80,6 +81,14 @@ func loadToolCatalog(c config.Config) (tools.Catalog, error) {
 }
 
 func Run(ctx context.Context, service string, c config.Config, logger *slog.Logger) error {
+	var serverTLS *httpserver.TLS
+	if service == "framework-api" {
+		var err error
+		serverTLS, err = httpserver.LoadTLS(c.HTTPServerTLS, logger)
+		if err != nil {
+			return apiTLSConfigError{err}
+		}
+	}
 	telemetry, err := observability.Start(ctx, service, c.Environment, c.OTelEndpoint, logger)
 	if err != nil {
 		return errors.New("telemetry initialization failed")
@@ -302,7 +311,7 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		return errors.New("HTTP listener could not start")
 	}
 	result := make(chan error, 1)
-	go func() { result <- server.Serve(listener) }()
+	go func() { result <- serverTLS.Serve(server, listener) }()
 	logger.Info("API started", "service", service, "environment", c.Environment, "address", listener.Addr().String())
 	select {
 	case err := <-result:
@@ -327,6 +336,14 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 func Main(ctx context.Context, service string) int {
 	c, err := config.Load(os.Getenv)
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: c.LogLevel})).With("service", service)
+	if service == "framework-api" {
+		if flagsErr := parseAPITLSFlags(&c.HTTPServerTLS, os.Args[1:], os.Stdout); errors.Is(flagsErr, flag.ErrHelp) {
+			return 0
+		} else if flagsErr != nil {
+			logger.Error("configuration invalid", "error", flagsErr.Error())
+			return 1
+		}
+	}
 	if err != nil {
 		logger.Error("configuration invalid", "error", err.Error())
 		return 1
@@ -334,8 +351,13 @@ func Main(ctx context.Context, service string) int {
 	if refuseOperatorCredentials(os.Getenv, logger) {
 		return 1
 	}
-	if Run(ctx, service, c, logger) != nil {
-		logger.Error("service failed; inspect configuration and dependency status")
+	if err := Run(ctx, service, c, logger); err != nil {
+		var tlsErr apiTLSConfigError
+		if errors.As(err, &tlsErr) {
+			logger.Error("configuration invalid", "error", tlsErr.Error())
+		} else {
+			logger.Error("service failed; inspect configuration and dependency status")
+		}
 		return 1
 	}
 	return 0
