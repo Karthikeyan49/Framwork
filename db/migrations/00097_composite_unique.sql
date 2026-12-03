@@ -79,7 +79,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE idx runtime.unique_constraints%ROWTYPE;k text;slot integer:=0;
 BEGIN
  IF session_user<>'framework_app' OR NOT coalesce(iam.tenant_matches_scope(t),false) OR rid IS NULL OR jsonb_typeof(payload) IS DISTINCT FROM 'object'
- OR octet_length(payload::text)>CASE WHEN key_ids IS NULL THEN 65536 ELSE 131072 END
+ OR octet_length(payload::text)>(CASE WHEN key_ids IS NULL THEN 65536 ELSE 131072 END)
  OR (SELECT count(*) FROM jsonb_object_keys(payload))>32 OR cardinality(key_ids)>32
  THEN RAISE EXCEPTION 'unique write denied' USING ERRCODE='42501';END IF;
  DELETE FROM control.unique_write_context WHERE backend=pg_backend_pid();
