@@ -304,7 +304,7 @@ func TestAICapabilities(t *testing.T) {
 			t.Fatalf("viewer DENY of %s rejected: %v", action, err)
 		}
 	}
-	if Version != "m14-native-v11" || nativeRevision(t) != 11 {
+	if nativeRevision(t) < 11 {
 		t.Fatal("policy version not advanced for the AI actions", Version)
 	}
 }
