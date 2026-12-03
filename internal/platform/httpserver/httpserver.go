@@ -130,6 +130,7 @@ func Handler(opts Options) http.Handler {
 	}))
 	return middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		safe := r.Clone(context.WithValue(r.Context(), originalRequestKey{}, r))
+		safe.Method = telemetryMethod(safe.Method)
 		if safe.URL.Path != "/healthz" && safe.URL.Path != "/readyz" {
 			safe.URL.Path = "/unmatched"
 		}
@@ -237,6 +238,17 @@ func (w *recorder) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 func (w *recorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func telemetryMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	default:
+		return "_OTHER"
+	}
+}
+
 func accessLog(next http.Handler, logger *slog.Logger) http.Handler {
 	throttled := &rejectionLog{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +260,7 @@ func accessLog(next http.Handler, logger *slog.Logger) http.Handler {
 			return
 		}
 		span := trace.SpanContextFromContext(r.Context())
-		logger.InfoContext(r.Context(), "http request", "request_id", RequestID(r.Context()), "trace_id", span.TraceID().String(), "method", r.Method, "status", rw.status, "duration_ms", time.Since(start).Milliseconds())
+		logger.InfoContext(r.Context(), "http request", "request_id", RequestID(r.Context()), "trace_id", span.TraceID().String(), "method", telemetryMethod(r.Method), "status", rw.status, "duration_ms", time.Since(start).Milliseconds())
 	})
 }
 

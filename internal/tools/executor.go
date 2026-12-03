@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -334,7 +335,7 @@ func (g *Gateway) send(ctx context.Context, def Definition, r Request, ep Endpoi
 		return transportFailure(ctx, a)
 	}
 	defer resp.Body.Close()
-	return classifyResponse(ctx, def, r.Kind, resp)
+	return classifyResponse(ctx, def, r.Kind, resp, secret)
 }
 
 func transportFailure(ctx context.Context, a *attempt) Result {
@@ -387,7 +388,7 @@ func typedAnswer(h http.Header) bool {
 }
 
 // classifyResponse maps a received response to an outcome (ADR100 #6).
-func classifyResponse(ctx context.Context, def Definition, kind string, resp *http.Response) Result {
+func classifyResponse(ctx context.Context, def Definition, kind string, resp *http.Response, secret string) Result {
 	status := resp.StatusCode
 	switch {
 	case status >= 200 && status <= 299:
@@ -409,7 +410,7 @@ func classifyResponse(ctx context.Context, def Definition, kind string, resp *ht
 			return unknownResult(ClassInvalidResponse, status)
 		}
 		output, err := DecodeOutput(def.Output, fields)
-		if err != nil {
+		if err != nil || reflectsCredential(output, secret) {
 			return unknownResult(ClassInvalidResponse, status)
 		}
 		return Result{Outcome: Success, Class: ClassOK, Status: status, Output: output}
@@ -427,4 +428,29 @@ func classifyResponse(ctx context.Context, def Definition, kind string, resp *ht
 		return unknownResult(ClassServerError, status)
 	}
 	return failedResult(ClassRejected, false, status)
+}
+
+// Decode first so JSON escapes cannot hide the credential. Only inspect values
+// that would be returned and potentially persisted by the workflow runtime.
+func reflectsCredential(output map[string]any, secret string) bool {
+	if secret == "" {
+		return false
+	}
+	for _, value := range output {
+		switch v := value.(type) {
+		case string:
+			if strings.Contains(v, secret) {
+				return true
+			}
+		case int64:
+			if strconv.FormatInt(v, 10) == secret {
+				return true
+			}
+		case bool:
+			if strconv.FormatBool(v) == secret {
+				return true
+			}
+		}
+	}
+	return false
 }
