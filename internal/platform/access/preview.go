@@ -43,6 +43,16 @@ func readDataCommand(r *http.Request, dest any) error {
 	if err != nil {
 		return data.ErrInvalid
 	}
+	if _, isQuery := dest.(*data.Query); isQuery {
+		object, _ := value.(map[string]any)
+		for key, flag := range object {
+			if strings.EqualFold(key, "require_complete") {
+				if _, ok := flag.(bool); !ok || key != "require_complete" {
+					return data.ErrInvalid
+				}
+			}
+		}
+	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return data.ErrInvalid
@@ -242,6 +252,9 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 			result, err = (data.Store{}).QueryVisibleWithPolicy(ctx, q, scope, access, entity, query, a.Policy, guard, resolve)
 			if err == nil {
 				*evidence = before
+			} else if errors.Is(err, data.ErrDocumentIncomplete) || errors.Is(err, data.ErrDocumentLimit) {
+				*evidence = before
+				evidence.Action = "data.document.read"
 			}
 		}
 	} else {
@@ -311,6 +324,10 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 		return reply{status: 200, body: result}, nil
 	case errors.Is(err, data.ErrInvalid), errors.Is(err, data.ErrBudget):
 		return denied(400, "invalid_query_or_command", "Data request violates the typed contract or budget"), nil
+	case errors.Is(err, data.ErrDocumentIncomplete):
+		return denied(403, "document_incomplete", "The complete document is unavailable"), nil
+	case errors.Is(err, data.ErrDocumentLimit):
+		return denied(422, "document_limit_exceeded", "A complete document read supports at most 1000 children"), nil
 	case errors.Is(err, data.ErrDenied):
 		return denied(403, "forbidden", "Data access is denied"), nil
 	case errors.Is(err, data.ErrBinding):

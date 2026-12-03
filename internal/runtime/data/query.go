@@ -209,7 +209,20 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 	if err = g.check(ctx, "data.row.read", Resource{EntityID: entity}); err != nil {
 		return Page{}, err
 	}
-	if query.Limit < 1 || query.Limit > MaxPage || len(query.After) > base64.RawURLEncoding.EncodedLen(maxCursorBytes) || len(query.Projection) == 0 || len(query.Projection) > 32 {
+	var document documentReference
+	maxPage := MaxPage
+	if query.RequireComplete {
+		document, err = completeReference(e, query)
+		if err != nil {
+			return Page{}, err
+		}
+		if !st.visible || st.legacy || st.workerSource || !postgres.RuntimeSnapshot(q) {
+			return Page{}, ErrDenied
+		}
+		maxPage = maxDocumentChildren
+		query.Limit = maxPage
+	}
+	if query.Limit < 1 || query.Limit > maxPage || len(query.After) > base64.RawURLEncoding.EncodedLen(maxCursorBytes) || len(query.Projection) == 0 || len(query.Projection) > 32 {
 		return Page{}, ErrBudget
 	}
 	if query.Aggregate != nil && query.Aggregate.Execution != "" {
@@ -260,6 +273,12 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 		return Page{}, err
 	}
 	where += " AND (" + scopePredicate + ")"
+	var documentCount int
+	if query.RequireComplete {
+		if err = readableDocumentParent(ctx, q, s, a, document, g, resolve); err != nil {
+			return Page{}, err
+		}
+	}
 	predicateGuard := g
 	if !st.visible && query.RecordID != "" {
 		var found bool
@@ -295,14 +314,23 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 		}
 		for _, id := range ids {
 			if er = predicateGuard.check(ctx, "data.field.read", Resource{EntityID: entity, FieldID: id}); er != nil {
-				return Page{}, er
+				return Page{}, documentPredicateError(query, er)
 			}
 		}
 		if er = checkPredicateActions(ctx, q, st, e, where, b, ids, g); er != nil {
-			return Page{}, er
+			return Page{}, documentPredicateError(query, er)
 		}
 	}
-	if query.Filter != nil {
+	if query.RequireComplete {
+		if err = predicateGuard.check(ctx, "data.field.read", Resource{EntityID: entity, FieldID: document.field.ID}); err != nil {
+			return Page{}, documentPredicateError(query, err)
+		}
+		where += " AND r.custom_data->" + b.bind(document.field.ID) + "::text = to_jsonb(" + b.bind(document.parentID) + "::text)"
+		documentCount, err = countDocumentChildren(ctx, q, s, a, entity, document, where, b)
+		if err != nil {
+			return Page{}, err
+		}
+	} else if query.Filter != nil {
 		nodes := 0
 		condition, err := filterSQL(ctx, e, *query.Filter, &b, predicateGuard, 0, &nodes)
 		if err != nil {
@@ -606,6 +634,9 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 		if !st.sqlFields {
 			actions, err = projectActions(ctx, q, st, e, target, query, readIDs, where, indexJoin, joinSQL, sortExpr, order, b, g, false)
 			if err != nil {
+				if query.RequireComplete && errors.Is(err, ErrDenied) {
+					return Page{}, ErrDocumentIncomplete
+				}
 				return Page{}, err
 			}
 		}
@@ -673,6 +704,9 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 		if err != nil {
 			return Page{}, err
 		}
+		if query.RequireComplete && len(r.FieldAccess.Masked) != 0 {
+			return Page{}, ErrDocumentIncomplete
+		}
 		if query.Join != nil {
 			r.Related = map[string]*Record{query.Join.Relationship: nil}
 			if jid.Valid {
@@ -714,6 +748,9 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 	}
 	if err = rows.Close(); err != nil {
 		return Page{}, err
+	}
+	if query.RequireComplete && (hasMore || len(records) != documentCount) {
+		return Page{}, ErrDocumentIncomplete
 	}
 	if hasMore && query.Aggregate != nil {
 		return Page{}, ErrBudget

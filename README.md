@@ -655,6 +655,9 @@ under docs/M4*, M5*, M6*; current contracts and evidence are in the M9R ledger.
 Workflow foundations now exist. Production promotion, external tools, AI and
 full scale/security certification remain later work. M10 stays paused.
 
+Complete child reads for document rendering use the opt-in `require_complete`
+flag on preview queries. [Complete child query contract](docs/api/DOCUMENT_COMPLETENESS_V1.md)
+
 ## V3 migration and recovery
 
 M6R adds generic records, SQL DataScope, least-privilege worker roles, immutable
