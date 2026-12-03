@@ -58,6 +58,34 @@
           },
           "maxItems": 100,
           "uniqueItems": true
+        },
+        "unique": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 160,
+                "pattern": "^unique\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+              },
+              "fields": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "maxLength": 160,
+                  "pattern": "^field\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+                }
+              }
+            },
+            "required": ["id", "fields"],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

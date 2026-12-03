@@ -77,9 +77,10 @@ type Field struct {
 	Unique      bool     `json:"unique,omitempty"`
 }
 type Entity struct {
-	ID     string  `json:"id"`
-	Label  string  `json:"label"`
-	Fields []Field `json:"fields"`
+	ID     string                     `json:"id"`
+	Label  string                     `json:"label"`
+	Fields []Field                    `json:"fields"`
+	Unique []metadata.CompositeUnique `json:"unique,omitempty"`
 }
 type TestCase struct {
 	Definition string `json:"definition"`
@@ -193,7 +194,8 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 			continue
 		}
 		sort.Strings(d.Entity.Fields)
-		e := Entity{ID: d.ID, Label: d.Label, Fields: []Field{}}
+		d.Entity.Unique = canonicalUnique(d.Entity.Unique)
+		e := Entity{ID: d.ID, Label: d.Label, Fields: []Field{}, Unique: d.Entity.Unique}
 		if len(d.Entity.Fields) < 1 || len(d.Entity.Fields) > 32 {
 			add("/"+d.ID, "entity_field_budget", "Runtime entities require 1–32 fields")
 		}
@@ -222,8 +224,8 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 			add("/"+id, "orphan_field", "Every field must be listed by its owning entity")
 		}
 	}
-	if err := validateIntegrity(doc.SchemaVersion, entities); err != nil {
-		add("/definitions", "unique_contract", "Unique fields require schema 1.4, supported non-intrinsic types and at most eight per entity / 32 per application")
+	if issue := validateIntegrity(doc.SchemaVersion, entities); issue != nil {
+		add(issue.Path, issue.Code, issue.Message)
 	}
 	expression := expressionChecker(fields, membership, add)
 	rulePlans := []rules.Plan{}

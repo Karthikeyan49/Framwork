@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-var previewPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/versions/[0-9]+/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(query|commands)$`)
+var previewPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/versions/[0-9]+/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(query|commands|imports)$`)
 var rulesPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/versions/[0-9]+/rules/rule\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/evaluate$`)
 
 func readDataCommand(r *http.Request, dest any) error {
@@ -235,7 +235,8 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 		return denied(400, "invalid_entity", "Invalid entity selection"), nil
 	}
 	var result any
-	if strings.HasSuffix(r.URL.Path, "/query") {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/query"):
 		var query data.Query
 		if err = readDataCommand(r, &query); err == nil {
 			before := *evidence
@@ -244,58 +245,74 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 				*evidence = before
 			}
 		}
-	} else {
+	case strings.HasSuffix(r.URL.Path, "/imports"):
+		result, err = a.importRecords(ctx, q, r, u, access, evidence, scope, entity, guard, resolve)
+	default:
 		var command data.Command
 		if err = readDataCommand(r, &command); err == nil {
-			if tenant.ValidID(command.Key) {
-				evidence.State.CommandKey = command.Key
-			}
-			var record data.Record
-			before := *evidence
-			record, err = (data.Store{}).CommandWithPolicy(ctx, q, scope, access, entity, command, a.Policy, guard, resolve)
-			if err == nil {
-				*evidence = before
-			}
-			result = record
-			evidence.State.RecordID = record.ID
-			evidence.State.RecordVersion = record.Version
-			evidence.State.CommandReplayed = record.Replayed
-			if err == nil && !record.Replayed {
-				id, e := events.NewID()
-				if e != nil {
-					return reply{}, e
-				}
-				eventType := map[string]string{"create": "record.created", "update": "record.updated", "patch": "record.updated", "delete": "record.deleted"}[command.Operation]
-				entry := *evidence
-				entry.Action = eventType
-				entry.Resource = "record"
-				entry.Allow = true
-				writer := a.Events
-				if writer == nil {
-					writer = events.Postgres{}
-				}
-				intent := events.Intent{ID: id, TenantID: access.TenantID(), AppID: app, IRHash: program.Hash(), EntityID: entity, RecordID: record.ID, Type: eventType, MetadataRevision: revision, RecordVersion: record.Version, RequestID: entry.RequestID}
-				if scope.DatasetID() != "" {
-					intent.DataRevision, intent.DataHash = scope.DataRevision(), scope.DataHash()
-				}
-				if e = events.Append(ctx, q, a.Audit, writer, entry, intent); e != nil {
-					return reply{}, e
-				}
-				if e = a.workflowTriggers(ctx, q, u, access, scope, intent); e != nil {
-					return reply{}, e
-				}
-			}
+			result, err = a.recordCommand(ctx, q, u, access, evidence, scope, entity, command, guard, resolve)
 		}
+	}
+	return previewDataReply(result, err)
+}
+
+func (a API) recordCommand(ctx context.Context, q postgres.Executor, u identity.User, access tenant.Access, evidence *audit.Entry, scope data.Scope, entity string, command data.Command, guard data.Guard, resolve data.ScopeResolver) (data.Record, error) {
+	if tenant.ValidID(command.Key) {
+		evidence.State.CommandKey = command.Key
+	}
+	before := *evidence
+	record, err := (data.Store{}).CommandWithPolicy(ctx, q, scope, access, entity, command, a.Policy, guard, resolve)
+	if err == nil {
+		*evidence = before
+	}
+	evidence.State.RecordID = record.ID
+	evidence.State.RecordVersion = record.Version
+	evidence.State.CommandReplayed = record.Replayed
+	if err != nil || record.Replayed {
+		return record, err
+	}
+	id, err := events.NewID()
+	if err != nil {
+		return data.Record{}, recordEffectsError{err}
+	}
+	eventType := map[string]string{"create": "record.created", "update": "record.updated", "patch": "record.updated", "delete": "record.deleted"}[command.Operation]
+	entry := *evidence
+	entry.Action = eventType
+	entry.Resource = "record"
+	entry.Allow = true
+	writer := a.Events
+	if writer == nil {
+		writer = events.Postgres{}
+	}
+	intent := events.Intent{ID: id, TenantID: access.TenantID(), AppID: scope.AppID(), IRHash: scope.Hash(), EntityID: entity, RecordID: record.ID, Type: eventType, MetadataRevision: scope.Revision(), RecordVersion: record.Version, RequestID: entry.RequestID}
+	if scope.DatasetID() != "" {
+		intent.DataRevision, intent.DataHash = scope.DataRevision(), scope.DataHash()
+	}
+	if err = events.Append(ctx, q, a.Audit, writer, entry, intent); err != nil {
+		return data.Record{}, recordEffectsError{err}
+	}
+	if err = a.workflowTriggers(ctx, q, u, access, scope, intent); err != nil {
+		return data.Record{}, recordEffectsError{err}
+	}
+	return record, nil
+}
+
+type recordEffectsError struct{ error }
+
+func previewDataReply(result any, err error) (reply, error) {
+	var effects recordEffectsError
+	if errors.As(err, &effects) {
+		return reply{}, effects.error
+	}
+	// Receipt-key races must reach the existing KnownAbort retry path.
+	if constraint, ok := data.UniqueClaimConflict(err); ok {
+		response := denied(409, "record_conflict", "A record already claims this value; reconcile before retrying")
+		response.constraintID = constraint
+		return reply{}, &requestRejection{response: response}
 	}
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) {
 		switch databaseError.Code {
-		case "23505":
-			// Receipt-key races must reach the existing KnownAbort retry path.
-			// Only this integrity constraint is a uniqueness business conflict.
-			if databaseError.SchemaName == "runtime" && databaseError.TableName == "unique_claims" && databaseError.ConstraintName == "unique_claim_value" {
-				return reply{}, &requestRejection{response: denied(409, "record_conflict", "A record already claims this value; reconcile before retrying")}
-			}
 		case "23503", "55P03":
 			// These SQL failures abort the transaction. Roll back the mutation,
 			// receipt, audit and outbox before auditing the defined rejection.

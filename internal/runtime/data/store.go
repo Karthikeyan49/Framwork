@@ -326,7 +326,7 @@ func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access,
 	if !permitted {
 		return Record{}, ErrDenied
 	}
-	if err = authorizeUniqueMutation(ctx, q, s, a, e, c.ID, normalized, g, resolve); err != nil {
+	if err = authorizeUniqueMutation(ctx, q, s, a, e, c.ID, normalized, normalized, nil, g, resolve); err != nil {
 		return Record{}, err
 	}
 	if c.Operation == "create" {

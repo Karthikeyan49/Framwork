@@ -127,6 +127,7 @@ func (a API) Register(mux *http.ServeMux) {
 			"/v1/tenants/{tenant}/preview/{app}/versions/{revision}",
 			"/v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/bindings/{binding}",
 		} {
+			mux.HandleFunc("POST "+prefix+"/entities/{entity}/imports", a.serve)
 			mux.HandleFunc("GET "+prefix+"/entities/{entity}/records/{record}/access", a.serve)
 			mux.HandleFunc("POST "+prefix+"/entities/{entity}/records/{record}/access", a.serve)
 			for _, kind := range []string{"indexes", "search-indexes", "unique-constraints"} {
@@ -175,6 +176,7 @@ type reply struct {
 	code, message string
 	body          any
 	issues        []metadata.Issue
+	constraintID  string
 	// next, when set, continues the request after the first transaction committed
 	// (the AI provider phase and its result transaction, ADR104 A8). Its reply
 	// replaces this one.
@@ -276,7 +278,7 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	authErr := identity.ErrUnauthenticated
 	var response reply
 	var rejectedEvidence audit.Entry
-	localCommand := r.Method == http.MethodPost && r.PathValue("entity") != "" && strings.HasSuffix(r.URL.Path, "/commands")
+	localCommand := recordMutation(r)
 	// The POSTs of the release builder that are idempotent by content (a candidate with the
 	// same bytes, an acceptance spec with the same body) repeat after a known abort, so that
 	// concurrent identical requests converge on the replay instead of one 409 each (review F7).
@@ -446,11 +448,12 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	if response.retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int((response.retryAfter+time.Second-1)/time.Second)))
 	}
-	if len(response.issues) > 0 {
+	if len(response.issues) > 0 || response.constraintID != "" {
 		httpserver.JSON(w, response.status, struct {
 			httpserver.ErrorResponse
-			Issues []metadata.Issue `json:"issues"`
-		}{httpserver.ErrorResponse{Code: response.code, Message: response.message, RequestID: httpserver.RequestID(r.Context())}, response.issues})
+			Issues       []metadata.Issue `json:"issues,omitempty"`
+			ConstraintID string           `json:"constraint_id,omitempty"`
+		}{httpserver.ErrorResponse{Code: response.code, Message: response.message, RequestID: httpserver.RequestID(r.Context())}, response.issues, response.constraintID})
 		return
 	}
 	if response.code != "" {
@@ -562,7 +565,7 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 	if strings.Contains(r.URL.Path, "/preview/") {
 		action = "preview.read"
 		resource = "preview"
-		if strings.HasSuffix(r.URL.Path, "/commands") || r.Method == http.MethodPost && r.PathValue("record") != "" {
+		if recordMutation(r) || r.Method == http.MethodPost && r.PathValue("record") != "" {
 			action = "preview.write"
 		}
 		if r.PathValue("command") != "" {
