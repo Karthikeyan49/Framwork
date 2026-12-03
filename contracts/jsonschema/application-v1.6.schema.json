@@ -756,6 +756,43 @@
       ],
       "additionalProperties": false
     },
+    "approval_outcome": {
+      "type": "object",
+      "required": ["set"],
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {
+            "maxLength": 160,
+            "pattern": "^field\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["source", "value"],
+                "additionalProperties": false,
+                "properties": {
+                  "source": {"const": "literal"},
+                  "value": {
+                    "type": ["null", "string", "number", "boolean", "object"]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["source"],
+                "additionalProperties": false,
+                "properties": {"source": {"enum": ["approver", "decision_time"]}}
+              }
+            ]
+          }
+        }
+      }
+    },
     "state": {
       "type": "object",
       "properties": {
@@ -804,6 +841,15 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 604800000
+        },
+        "outcomes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "approved": {"$ref": "#/$defs/approval_outcome"},
+            "rejected": {"$ref": "#/$defs/approval_outcome"}
+          }
         }
       },
       "required": [
@@ -840,6 +886,9 @@
               "approval_roles",
               "approval_timeout_ms"
             ]
+          },
+          "else": {
+            "not": {"required": ["outcomes"]}
           }
         },
         {
@@ -872,6 +921,9 @@
             "record.updated",
             "manual"
           ]
+        },
+        "start_on": {
+          "const": "create"
         },
         "initial_state": {
           "type": "string",
@@ -909,7 +961,9 @@
         "version",
         "timeout_ms"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {"required": ["start_on"]},
+      "then": {"properties": {"trigger": {"const": "manual"}}}
     },
     "value_schema": {
       "type": "object",

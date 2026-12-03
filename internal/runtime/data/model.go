@@ -87,17 +87,18 @@ func (g Guard) check(ctx context.Context, action string, r Resource) error {
 }
 
 type Record struct {
-	Replayed    bool               `json:"replayed,omitempty"`
-	ID          string             `json:"id"`
-	Version     int64              `json:"version"`
-	CreatedBy   string             `json:"created_by"`
-	OwnerID     string             `json:"owner_user_id,omitempty"`
-	TeamID      string             `json:"owner_team_id,omitempty"`
-	CreatedAt   time.Time          `json:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-	Values      map[string]any     `json:"values"`
-	Related     map[string]*Record `json:"related,omitempty"`
-	FieldAccess *FieldAccess       `json:"field_access,omitempty"`
+	Replayed           bool               `json:"replayed,omitempty"`
+	ID                 string             `json:"id"`
+	Version            int64              `json:"version"`
+	CreatedBy          string             `json:"created_by"`
+	OwnerID            string             `json:"owner_user_id,omitempty"`
+	TeamID             string             `json:"owner_team_id,omitempty"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+	Values             map[string]any     `json:"values"`
+	Related            map[string]*Record `json:"related,omitempty"`
+	FieldAccess        *FieldAccess       `json:"field_access,omitempty"`
+	WorkflowInstanceID string             `json:"workflow_instance_id,omitempty"`
 }
 
 // FieldAccess describes policy visibility independently of value presence.
@@ -150,7 +151,10 @@ type Command struct {
 	ID              string         `json:"id,omitempty"`
 	ExpectedVersion int64          `json:"expected_version,omitempty"`
 	Values          map[string]any `json:"values,omitempty"`
+	WorkflowID      string         `json:"workflow_id,omitempty"`
 }
+
+const CreateAndStart = "create_and_start"
 
 // RecordStore is independent of physical storage; Domain Packs supply typed adapters.
 type RecordStore interface {

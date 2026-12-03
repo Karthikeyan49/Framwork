@@ -172,6 +172,17 @@ func (st Store) CommandWithPolicy(ctx context.Context, q postgres.Executor, s Sc
 	return st.Command(ctx, q, s, a, entity, c, g, resolve...)
 }
 
+// CreateAndStartWithPolicy adds a trusted workflow start to a receipted create.
+// The caller must roll back on any error, including a failed start or receipt.
+// No start is invoked on replay.
+func (Store) CreateAndStartWithPolicy(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, engine policy.Engine, start func(Record) (string, error), g Guard, resolve ...ScopeResolver) (Record, error) {
+	if c.Operation != CreateAndStart || c.WorkflowID == "" || len(c.WorkflowID) > 160 || start == nil {
+		return Record{}, ErrInvalid
+	}
+	ctx = context.WithValue(ctx, uniquePolicyKey{}, policy.SQLFieldActions(engine))
+	return receiptedCommand(ctx, q, s, a, entity, c, start, g, resolve...)
+}
+
 func authorizeUniqueMutation(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e compiler.Entity, id string, values map[string]any, g Guard, resolve []ScopeResolver) error {
 	rows, err := q.QueryContext(ctx, `SELECT field_id FROM runtime.unique_constraints WHERE `+recordWhere+` ORDER BY field_id`, base(s, a, e.ID)...)
 	if err != nil {

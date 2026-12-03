@@ -52,6 +52,9 @@ func validateStoredWorkflows(ir IR) error {
 		if !tools && p.HasTools() {
 			return workflow.ErrInvalid
 		}
+		if plan.DSLVersion == workflow.RecordOutcomeDSLVersion && ir.IRVersion != LargeApplicationIRVersion {
+			return workflow.ErrInvalid
+		}
 		var entity Entity
 		for _, x := range ir.Entities {
 			if x.ID == d.Workflow.EntityRef {
