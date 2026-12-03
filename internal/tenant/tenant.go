@@ -15,6 +15,9 @@ var ErrDenied = errors.New("tenant access denied")
 type Summary struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Roles are the person's live membership roles in this tenant, read in the same snapshot as the list
+	// (ADR071). They describe; they never authorize: every tenant request resolves membership and policy again.
+	Roles []string `json:"roles"`
 }
 
 // Access is immutable to consumers and is minted for the resolving transaction.
@@ -58,7 +61,7 @@ func (Store) BindActor(ctx context.Context, tx postgres.Executor, user identity.
 }
 func (Store) List(ctx context.Context, tx postgres.Executor, user identity.User) ([]Summary, error) {
 	actor := user.ID()
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name FROM iam.tenants t JOIN iam.memberships m ON m.tenant_id=t.id WHERE m.user_id=$1 AND m.active AND t.active ORDER BY t.id LIMIT 100`, actor)
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name,m.role FROM iam.tenants t JOIN iam.memberships m ON m.tenant_id=t.id WHERE m.user_id=$1 AND m.active AND t.active ORDER BY t.id LIMIT 100`, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -66,9 +69,11 @@ func (Store) List(ctx context.Context, tx postgres.Executor, user identity.User)
 	result := []Summary{}
 	for rows.Next() {
 		var t Summary
-		if err = rows.Scan(&t.ID, &t.Name); err != nil {
+		var role string
+		if err = rows.Scan(&t.ID, &t.Name, &role); err != nil {
 			return nil, err
 		}
+		t.Roles = []string{role}
 		result = append(result, t)
 	}
 	return result, rows.Err()

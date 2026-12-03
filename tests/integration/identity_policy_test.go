@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +192,14 @@ func TestM1AuthenticatedTenantAndPolicyBoundary(t *testing.T) {
 				if strings.Contains(w.Body.String(), f.tenantB) || !strings.Contains(w.Body.String(), f.tenantA) {
 					t.Fatal("session leaked another tenant")
 				}
+				// R-014: each tenant carries the live membership role, the same value /access reports.
+				var session struct {
+					Tenants []tenant.Summary `json:"tenants"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &session); err != nil || len(session.Tenants) != 1 ||
+					session.Tenants[0].ID != f.tenantA || !slices.Equal(session.Tenants[0].Roles, []string{"owner"}) {
+					t.Fatalf("session roles: %s", w.Body.String())
+				}
 			}
 			if tc.name == "owner membership list" && strings.Contains(w.Body.String(), f.bob) {
 				t.Fatal("membership list leaked another tenant")
@@ -215,6 +224,10 @@ func TestM1AuthenticatedTenantAndPolicyBoundary(t *testing.T) {
 	}
 	if w := call(h, "/v1/tenants/"+f.tenantA+"/members", alice, nil, ""); w.Code != 403 {
 		t.Fatal("removed role retained access")
+	}
+	// The session reports the changed role at once (no cached claim), and never grants by itself.
+	if w := call(h, "/v1/session", alice, nil, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"roles":["member"]`) || strings.Contains(w.Body.String(), `"owner"`) {
+		t.Fatalf("session role not live: %d %s", w.Code, w.Body.String())
 	}
 	if _, err := f.operator.Exec(`UPDATE iam.memberships SET active=false WHERE tenant_id=$1 AND user_id=$2`, f.tenantA, f.alice); err != nil {
 		t.Fatal(err)
