@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -34,7 +35,7 @@ type HTTPJSONProvider struct {
 	port      int
 	url       string
 	label     string
-	secrets   tools.FileSecrets
+	secrets   tools.SecretResolver
 	secretRef string
 	client    *http.Client
 	maxBody   int64
@@ -45,6 +46,8 @@ type HTTPJSONProvider struct {
 type hostResolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
+
+var errProviderCredentialReflection = fmt.Errorf("%w: credential reflected in response", ErrProviderMalformed)
 
 // httpOptions are the test-only seams. They are unexported on purpose: configuration
 // can never select them (a loopback test server needs allowLoopback and its own CA).
@@ -179,8 +182,7 @@ type envelope struct {
 // keys, each at most once, and nothing after the object. The payload is opaque: a JSON
 // string is used byte for byte (the way a text-generating endpoint answers), a JSON
 // object is used as its compact encoding, anything else is malformed. The payload is
-// never inspected here, so a hostile one reaches the strict proposal decoder exactly
-// as a scripted one would.
+// left for the strict proposal decoder after the credential reflection check.
 func parseEnvelope(raw []byte) (envelope, error) {
 	bad := fmt.Errorf("%w: unreadable envelope", ErrProviderMalformed)
 	// Bytes that are not UTF-8, and the escape of half of a surrogate pair that the other half does not complete, would be decoded as U+FFFD, and the
@@ -267,9 +269,10 @@ func (p *HTTPJSONProvider) Complete(ctx context.Context, req ProviderRequest) (P
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	var credential string
 	if p.secretRef != "" {
-		credential, serr := p.secrets.Resolve(ctx, p.secretRef)
-		if serr != nil {
+		credential, err = p.secrets.Resolve(ctx, p.secretRef)
+		if err != nil {
 			return ProviderResponse{}, fmt.Errorf("%w: credential unavailable", ErrProviderUnavailable)
 		}
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
@@ -319,5 +322,35 @@ func (p *HTTPJSONProvider) Complete(ctx context.Context, req ProviderRequest) (P
 	if model == "" {
 		model = p.label
 	}
+	if credential != "" && (strings.Contains(env.Model, credential) || strings.Contains(model, credential) || payloadReflectsCredential(env.Payload, credential)) {
+		// The provider completed a billable call. Return only bounded usage and
+		// timing so withholding its content cannot refund the tenant's budget.
+		return ProviderResponse{
+			Usage:   chargeUsage(env.Usage, len(body), len(env.Payload), req.MaxOutputTokens),
+			Latency: time.Since(started),
+		}, errProviderCredentialReflection
+	}
 	return ProviderResponse{Payload: env.Payload, Provider: "https-json", Model: model, Usage: env.Usage, Latency: time.Since(started)}, nil
+}
+
+func payloadReflectsCredential(payload []byte, credential string) bool {
+	if bytes.Contains(payload, []byte(credential)) {
+		return true
+	}
+	if !bytes.ContainsRune(payload, '\\') {
+		return false
+	}
+	// Match decoded strings too, while leaving proposal validation to the
+	// gateway. The envelope has already bounded the number of input bytes.
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	for {
+		value, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if value, ok := value.(string); ok && strings.Contains(value, credential) {
+			return true
+		}
+	}
 }

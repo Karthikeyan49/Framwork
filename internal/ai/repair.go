@@ -231,9 +231,12 @@ func (g *gateway) loop(ctx context.Context, spec runSpec) loopResult {
 				// The provider may have processed the request before it ran out of time.
 				at.Outcome = OutcomeTimeout
 				at.Usage = Usage{InputTokens: estimateTokens(len(reqJSON))}
+			} else if errors.Is(perr, errProviderCredentialReflection) {
+				at.Usage = resp.Usage // Already bounded using the bytes actually sent and received.
 			}
-			remaining -= at.Usage.InputTokens
+			remaining -= at.Usage.InputTokens + at.Usage.OutputTokens
 			res.usage.InputTokens += at.Usage.InputTokens
+			res.usage.OutputTokens += at.Usage.OutputTokens
 			res.attempts = append(res.attempts, at)
 			res.last = attemptEval{outcome: at.Outcome}
 			if at.Outcome == OutcomeProviderError && errors.Is(perr, ErrProviderUnavailable) && !retried {

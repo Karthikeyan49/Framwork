@@ -82,6 +82,12 @@ fmt:
 docs-verify:
 	node scripts/verify-docs.mjs
 
+.PHONY: test-security
+test-security:
+	$(GO) test -p 2 -count=1 -run '^(TestSecurity|TestAdversarialCorpus$$|TestPropertiesOfEveryRun$$|TestArchitectureAI|TestPromotionHandlersNeverCompile$$|Test(EffectiveModeIsMostRestrictiveHonorableMode|IsolationAdmission|DeniedAddressCorpus|PublicEndpointResolvingToDeniedAddressIsBlockedWithoutConnecting|OneDeniedAnswerRefusesTheWholeDestination|ResolutionIsOneShotSoRebindingCannotChangeTheDestination|RedirectsAreNeverFollowed|RateLimiterIsPerToolAndRefills|DecideToolRoutesFreshOutcomesAndRefusesBlindResends|KnownAbortExcludesUnknownOutcomesAndOtherUniqueConstraints|SpanCarriesOnlyBoundedAttributes|RejectionLogBoundsAndRedactsActualHTTPStack|GlobalAndPeerIsolationAndUnknownAddresses|SubjectKeyIsSignedIdentityTupleAndNotPeerOrConcatenation|InvalidAuthenticationHasIndependentPeerAndGlobalBudgets|ModuleImportsUsePublicContracts|PureRulesHaveNoAmbientCapabilityImports)$$)' ./internal/ai ./internal/platform/access ./internal/platform/httpserver ./internal/platform/postgres ./internal/platform/traffic ./internal/tools ./internal/sandbox ./internal/runtime/workflow ./tests/security
+	$(NPM) test -- src/administration/security.test.ts
+	node scripts/with-env.mjs $(GO) test -p 2 -tags=integration -timeout=30m -count=1 -run '^Test(M15Security|M1AuthenticatedTenantAndPolicyBoundary$$|R002(PrincipalWritesWithinRoleAndAllowList|AllowListNeverGrantsAndRoleBounds|OtherTenantRefused|RevocationRotationDisableAndReplay)$$|M9RTraffic(InvalidAuthenticationCannotFloodPostgresAudit|PeerAndGlobalRejectBeforeSignatureOrBody|SignedSubjectCannotRotatePeersOrClaims|PreservesLiveRevocationAndAuditFailure|ReviewKnownAbortRechecksAndRejectedCommandHasNoEffects)$$|M10(NativeKeyDeliveryApprovalAndSecretHygiene|NoIdempotencyParksUnknownForOperatorReconciliation)$$|M11(SandboxCeilingGovernsEffectiveToolMode|ForgedWorkerModeAndFrozenSandboxAreRefusedByTheDatabase)$$|M13(API(ForgedFieldsStrictBodiesAndHashBinding|FullFlowApproveActivateHistoryRollback)|AdversarialCrossTenantAndCrossApplication)$$|M14(API(Isolation|AuditCoversEveryOutcomeAndLeaksNoText|AskingAndReadingNeedMetadataRead)|AdversarialAIAppliedDraftStillPassesTheReleasePath)$$)' ./tests/integration
+
 .PHONY: test-e2e browser-install
 browser-install:
 	node scripts/browser-install.mjs
