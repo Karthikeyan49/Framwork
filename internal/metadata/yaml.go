@@ -17,7 +17,11 @@ var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9
 // merge keys, custom tags, timestamp/binary constructors or multiple documents.
 // It always converges through the same strict JSON and schema validation path.
 func DecodeYAML(raw []byte) (any, error) {
-	if len(raw) == 0 || len(raw) > MaxBytes+4096 || !utf8.Valid(raw) {
+	return decodeYAML(raw, MaxBytes+RequestEnvelopeBytes, maxNodes)
+}
+
+func decodeYAML(raw []byte, maxBytes, nodeLimit int) (any, error) {
+	if len(raw) == 0 || len(raw) > maxBytes || !utf8.Valid(raw) {
 		return nil, ErrInvalid
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
@@ -33,7 +37,7 @@ func DecodeYAML(raw []byte) (any, error) {
 	var convert func(*yaml.Node, int) (any, error)
 	convert = func(node *yaml.Node, depth int) (any, error) {
 		nodes++
-		if depth > 32 || nodes > 16000 {
+		if depth > 32 || nodes > nodeLimit {
 			return nil, invalid("", "complexity_limit", "YAML exceeds nesting or node limits")
 		}
 		if node.Anchor != "" || node.Kind == yaml.AliasNode {
@@ -103,13 +107,26 @@ func DecodeYAML(raw []byte) (any, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	return DecodeJSON(jsonBytes)
+	return decodeJSONWithNodes(jsonBytes, maxBytes, nodeLimit, nil)
 }
+
+// DecodeDraftRequestYAML decodes an HTTP envelope for an application draft.
+func DecodeDraftRequestYAML(raw []byte) (any, error) {
+	return decodeYAML(raw, MaxLargeBytes+RequestEnvelopeBytes, maxLargeNodes+256)
+}
+
 func (v *Validator) ParseYAML(raw []byte) (Source, error) {
-	if len(raw) > MaxBytes {
-		return Source{}, ErrInvalid
-	}
 	value, err := DecodeYAML(raw)
+	if err != nil || len(raw) > MaxBytes {
+		large, largeErr := decodeYAML(raw, MaxLargeBytes+RequestEnvelopeBytes, maxLargeNodes)
+		if largeErr != nil || !isLargeDocument(large) {
+			if len(raw) > MaxBytes {
+				return Source{}, ErrInvalid
+			}
+			return Source{}, err
+		}
+		value, err = large, nil
+	}
 	if err != nil {
 		return Source{}, err
 	}

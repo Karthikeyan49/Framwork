@@ -101,7 +101,7 @@ func (g *gateway) request(spec runSpec, tpl TemplateSet, attempt, outTokens int,
 			Segment{Name: SegmentRepair, Trust: TrustTrusted, Text: tpl.Repair},
 			Segment{Name: SegmentDiagnostics, Trust: TrustUntrusted, Text: text})
 	}
-	return ProviderRequest{Task: spec.task, TemplateVersion: tpl.Version, Segments: segments, OutputSchema: spec.schema, MaxOutputTokens: outTokens, Attempt: attempt}, nil
+	return ProviderRequest{Task: spec.task, TemplateVersion: tpl.Version, Segments: segments, OutputSchema: spec.schema, MaxOutputTokens: outTokens, Attempt: attempt, largeApplication: spec.context.largeApplication}, nil
 }
 
 // call runs one provider call. A panic inside an adapter is operator code failing;
@@ -255,7 +255,11 @@ func (g *gateway) loop(ctx context.Context, spec runSpec) loopResult {
 			at.OutputHash = sha256Hex(resp.Payload)
 		}
 		var ev attemptEval
-		if len(resp.Payload) > MaxOutputBytes {
+		outputLimit := MaxOutputBytes
+		if spec.task == TaskApplicationPatch && spec.context.largeApplication {
+			outputLimit = maxLargeOutputBytes
+		}
+		if len(resp.Payload) > outputLimit {
 			ev = attemptEval{outcome: OutcomeParseError, prevHash: at.OutputHash,
 				diags: []compiler.Diagnostic{{Code: "too_large", Message: "the answer is larger than the output limit"}}}
 		} else {

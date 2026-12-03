@@ -33,15 +33,33 @@ type datasetWitness struct {
 // Bound authoring requests retain duplicate-key rejection and the existing
 // metadata JSON byte budget. Larger artifacts are rejected, never truncated.
 func readDatasetRequest(r *http.Request, dest any) error {
+	return readAuthoringRequest(r, dest, metadata.MaxBytes+metadata.RequestEnvelopeBytes)
+}
+
+func readAuthoringRequest(r *http.Request, dest any, limit int) error {
 	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || typ != "application/json" {
 		return data.ErrInvalid
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, metadata.MaxBytes+4097))
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
+	if err != nil || len(raw) > limit {
 		return data.ErrInvalid
 	}
-	_, err = metadata.DecodeJSON(raw)
+	if _, err = metadata.DecodeJSON(raw); err != nil && limit > metadata.MaxBytes+metadata.RequestEnvelopeBytes {
+		var expanded any
+		documents := 1
+		if limit == witnessRequestBytes {
+			documents = 4 // source plus the derived entity, rule and workflow plans
+		}
+		expanded, err = metadata.DecodeArtifactJSON(raw, limit, documents)
+		if err == nil && limit == witnessRequestBytes {
+			envelope, _ := expanded.(map[string]any)
+			ir, _ := envelope["compiled_ir"].(map[string]any)
+			if ir["ir_version"] != compiler.LargeApplicationIRVersion {
+				return data.ErrInvalid
+			}
+		}
+	}
 	if err != nil {
 		return data.ErrInvalid
 	}
@@ -59,17 +77,13 @@ func (a API) witness(ctx context.Context, q postgres.Executor, access tenant.Acc
 	if w.Revision < 1 || w.Revision > 1e9 {
 		return compiler.Program{}, metadata.Version{}, data.ErrInvalid
 	}
-	v, err := a.Registry.Get(ctx, q, access, app, w.Revision)
+	v, source, err := a.Registry.GetSource(ctx, q, access, app, w.Revision)
 	if err != nil {
 		return compiler.Program{}, v, err
 	}
 	p, err := compiler.Restore(w.IR, w.IRHash, compiler.SupportedIRVersions())
 	if err != nil {
 		return compiler.Program{}, v, data.ErrInvalid
-	}
-	source, err := a.Registry.Parse(v.Document)
-	if err != nil {
-		return compiler.Program{}, v, err
 	}
 	if p.IR().Application.AppID != app || !compiler.MatchesStoredSource(p, source) {
 		return compiler.Program{}, v, data.ErrInvalid
@@ -124,7 +138,7 @@ func (a API) dataset(ctx context.Context, q postgres.Executor, r *http.Request, 
 			WorkspaceID string `json:"workspace_id"`
 			Mode        string `json:"mode"`
 		}
-		if readDatasetRequest(r, &body) != nil {
+		if readAuthoringRequest(r, &body, witnessRequestBytes) != nil {
 			return datasetResult(nil, data.ErrInvalid)
 		}
 		p, v, err := a.witness(ctx, q, access, app, body.datasetWitness, body.Mode == "ADOPT")
@@ -153,7 +167,7 @@ func (a API) dataset(ctx context.Context, q postgres.Executor, r *http.Request, 
 			datasetWitness
 			ExpectedBinding int64 `json:"expected_binding"`
 		}
-		if readDatasetRequest(r, &body) != nil {
+		if readAuthoringRequest(r, &body, witnessRequestBytes) != nil {
 			return datasetResult(nil, data.ErrInvalid)
 		}
 		p, v, err := a.witness(ctx, q, access, app, body.datasetWitness, false)

@@ -411,7 +411,7 @@ func TestSecondReleaseBindsAndVerifiesAgainstItsBase(t *testing.T) {
 
 	// Staleness is derived from the stored candidate.
 	_, baseSchema, _ := compiler.Storage(firstProgram)
-	_, currentComponents := RuntimeComponents()
+	_, currentComponents := RuntimeComponentsForIR(b.IR.Version)
 	bound := BoundState{BaseRelease: b.BaseRelease, BaseGeneration: b.BaseGeneration, BaseSchemaHash: b.Dependencies.BaseSchemaHash, PolicyBundleHash: b.Dependencies.PolicyBundleHash, ToolPins: b.Dependencies.ToolPins,
 		IRVersion: b.IR.Version, RiskPolicyVersion: b.Risk.PolicyVersion, RiskLevel: risk.High, RiskFacts: b.Risk.Facts, EvidenceHash: b.Sandbox.EvidenceHash, ComponentsHash: b.RuntimeContract.ComponentsHash}
 	current := CurrentState{ActiveRelease: baseCandidate.Hash(), ActiveGeneration: 1, BaseSchemaHash: baseSchema, PolicyBundleHash: b.Dependencies.PolicyBundleHash,

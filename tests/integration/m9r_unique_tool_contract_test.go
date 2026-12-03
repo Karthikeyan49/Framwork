@@ -13,7 +13,7 @@ import (
 // registered (HTTP 400 invalid_index) and every write to the entity stayed refused (409 unique integrity not ready): remediation
 // review B-05 and independent review IR-01. The same lifecycle is exercised under both contracts.
 func TestM9RUniqueLifecycleIsTheSameUnderEveryIntegrityCapableSchema(t *testing.T) {
-	for _, version := range []string{metadata.IntegritySchemaVersion, metadata.ToolWorkflowSchemaVersion} {
+	for _, version := range []string{metadata.IntegritySchemaVersion, metadata.ToolWorkflowSchemaVersion, metadata.LargeApplicationSchemaVersion} {
 		t.Run(version, func(t *testing.T) {
 			m8Database(t)
 			_, h, base, token, _, _ := uniqueFixtureAt(t, 60, false, version)

@@ -44,7 +44,7 @@ func retag(d map[string]any, version string) {
 	}
 }
 func TestWorkflowSchemaVersions(t *testing.T) {
-	for v, want := range map[string]bool{"1.0.0": false, "1.1.0": false, "1.2.0": true, "1.3.0": true, "1.4.0": true, "1.5.0": true, "1.6.0": false, "": false} {
+	for v, want := range map[string]bool{"1.0.0": false, "1.1.0": false, "1.2.0": true, "1.3.0": true, "1.4.0": true, "1.5.0": true, "1.6.0": true, "": false} {
 		if WorkflowSchema(v) != want {
 			t.Fatal("WorkflowSchema", v)
 		}

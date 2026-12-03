@@ -248,8 +248,12 @@ func parseEnvelope(raw []byte) (envelope, error) {
 
 // Complete sends one request. It never retries and never logs.
 func (p *HTTPJSONProvider) Complete(ctx context.Context, req ProviderRequest) (ProviderResponse, error) {
+	limit := p.maxBody
+	if req.largeApplication && limit == MaxProviderBytes {
+		limit = maxLargeProviderBytes
+	}
 	body, err := json.Marshal(req)
-	if err != nil || int64(len(body)) > p.maxBody {
+	if err != nil || int64(len(body)) > limit {
 		return ProviderResponse{}, fmt.Errorf("%w: request cannot be sent", ErrProviderRefused)
 	}
 	if _, has := ctx.Deadline(); !has {
@@ -297,15 +301,15 @@ func (p *HTTPJSONProvider) Complete(ctx context.Context, req ProviderRequest) (P
 	default: // 3xx (a redirect is never followed), 4xx
 		return ProviderResponse{}, fmt.Errorf("%w: status %d", ErrProviderRefused, resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, p.maxBody+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return ProviderResponse{}, fmt.Errorf("%w: deadline exceeded", ErrProviderTimeout)
 		}
 		return ProviderResponse{}, fmt.Errorf("%w: response not readable", ErrProviderUnavailable)
 	}
-	if int64(len(raw)) > p.maxBody {
-		return ProviderResponse{}, fmt.Errorf("%w: response larger than %d bytes", ErrProviderMalformed, p.maxBody)
+	if int64(len(raw)) > limit {
+		return ProviderResponse{}, fmt.Errorf("%w: response larger than %d bytes", ErrProviderMalformed, limit)
 	}
 	env, err := parseEnvelope(raw)
 	if err != nil {

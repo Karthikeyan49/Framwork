@@ -18,20 +18,35 @@ const IntegritySchemaVersion = "1.4.0"
 // integrity contracts and never admit a tool activity.
 const ToolWorkflowSchemaVersion = "1.5.0"
 
+// LargeApplicationSchemaVersion opts into the ADR064 authoring size limits.
+const LargeApplicationSchemaVersion = "1.6.0"
+
+// ToolSchema reports the authoring versions that admit tool activities.
+func ToolSchema(v string) bool {
+	return v == ToolWorkflowSchemaVersion || v == LargeApplicationSchemaVersion
+}
+
 // IntegritySchema reports the authoring versions that admit governed integrity
-// claims (field.unique): 1.4.0 and its superset ToolWorkflowSchemaVersion.
+// claims (field.unique): 1.4.0 and its supersets.
 func IntegritySchema(v string) bool {
-	return v == IntegritySchemaVersion || v == ToolWorkflowSchemaVersion
+	return v == IntegritySchemaVersion || ToolSchema(v)
 }
 
 // WorkflowSchema reports the authoring versions with rule/workflow V2 (DSL2)
-// semantics: 1.2.0 and every later contract. Tool activities exist only in
-// ToolWorkflowSchemaVersion.
+// semantics: 1.2.0 and every later supported contract.
 func WorkflowSchema(v string) bool {
-	return v == WorkflowSchemaVersion || v == ApprovalSchemaVersion || v == IntegritySchemaVersion || v == ToolWorkflowSchemaVersion
+	return v == WorkflowSchemaVersion || v == ApprovalSchemaVersion || IntegritySchema(v)
 }
 
-const MaxBytes = 256 << 10
+const (
+	MaxBytes             = 256 << 10
+	MaxLargeBytes        = 1 << 20
+	RequestEnvelopeBytes = 4096
+	maxNodes             = 16000
+	maxLargeNodes        = 64000
+	maxStoredBytes       = 300000
+	maxLargeStoredBytes  = 1280 << 10
+)
 
 type Document struct {
 	SchemaVersion string       `json:"schema_version"`
@@ -104,9 +119,9 @@ type Retry struct {
 	MaxBackoffMS     int `json:"max_backoff_ms"`
 }
 
-// Activity is a local or (schema 1.5.0) tool activity. Every published schema
+// Activity is a local or (schema 1.5.0 and later) tool activity. Every published schema
 // requires timeout_ms >= 1 for local/legacy activities, so omitting the zero
-// value never changes the bytes of an existing valid document or plan; 1.5.0
+// value never changes the bytes of an existing valid document or plan;
 // tool activities have no timeout (the trusted catalog bounds it). Inputs maps
 // a tool input name to a field of the workflow entity.
 type Activity struct {

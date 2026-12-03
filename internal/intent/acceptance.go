@@ -121,11 +121,20 @@ func (s AcceptanceSpec) Hash() string {
 
 // ParseAcceptanceSpec strictly parses an acceptance spec (see ParseRequirementSet).
 func ParseAcceptanceSpec(raw []byte) (AcceptanceSpec, []byte, string, error) {
+	return parseAcceptanceSpec(raw, metadata.DecodeJSON)
+}
+
+// ParseLargeAcceptanceSpec is used for schema 1.6.0 authoring and stored specs.
+func ParseLargeAcceptanceSpec(raw []byte) (AcceptanceSpec, []byte, string, error) {
+	return parseAcceptanceSpec(raw, decodeLargeReleaseDocument)
+}
+
+func parseAcceptanceSpec(raw []byte, decode func([]byte) (any, error)) (AcceptanceSpec, []byte, string, error) {
 	var s AcceptanceSpec
 	if len(raw) == 0 || len(raw) > MaxAcceptanceBytes {
 		return s, nil, "", violation(CodeTooLarge, "", "acceptance spec must be 1..%d bytes", MaxAcceptanceBytes)
 	}
-	if _, err := metadata.DecodeJSON(raw); err != nil {
+	if _, err := decode(raw); err != nil {
 		return s, nil, "", violation(CodeInvalidJSON, "", "malformed or ambiguous JSON")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -140,7 +149,7 @@ func ParseAcceptanceSpec(raw []byte) (AcceptanceSpec, []byte, string, error) {
 	if err != nil {
 		return AcceptanceSpec{}, nil, "", err
 	}
-	if !sameGeneric(raw, canonical) {
+	if !sameGeneric(raw, canonical, decode) {
 		return AcceptanceSpec{}, nil, "", violation(CodeNotCanonical, "", "document is not in canonical form (case, ordering or defaults differ)")
 	}
 	c, _ := s.canonicalized()

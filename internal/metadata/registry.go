@@ -98,24 +98,35 @@ func (r *Registry) Append(ctx context.Context, q postgres.Executor, scope tenant
 	return version, nil
 }
 func (r *Registry) Get(ctx context.Context, q postgres.Executor, scope tenant.Access, app string, revision int64) (Version, error) {
+	v, _, err := r.GetSource(ctx, q, scope, app, revision)
+	return v, err
+}
+
+// GetSource returns the immutable revision and the source already validated
+// against its stored hash.
+func (r *Registry) GetSource(ctx context.Context, q postgres.Executor, scope tenant.Access, app string, revision int64) (Version, Source, error) {
 	var v Version
 	if r == nil || scope.TenantID() == "" || revision < 1 {
-		return v, ErrNotFound
+		return v, Source{}, ErrNotFound
 	}
 	err := q.QueryRowContext(ctx, `SELECT app_id,revision,schema_version,source_hash,created_by,created_at,document FROM control.metadata_versions WHERE tenant_id=$1 AND app_id=$2 AND revision=$3`, scope.TenantID(), app, revision).Scan(&v.AppID, &v.Revision, &v.SchemaVersion, &v.SourceHash, &v.CreatedBy, &v.CreatedAt, &v.Document)
 	if errors.Is(err, sql.ErrNoRows) {
-		return v, ErrNotFound
+		return v, Source{}, ErrNotFound
 	}
 	if err != nil {
-		return v, err
+		return v, Source{}, err
 	}
-	source, err := r.validator.parse(v.Document, 300000)
+	largeLimit := maxStoredBytes
+	if v.SchemaVersion == LargeApplicationSchemaVersion {
+		largeLimit = maxLargeStoredBytes
+	}
+	source, err := r.validator.parse(v.Document, maxStoredBytes, largeLimit)
 	if err != nil || source.Hash() != v.SourceHash || source.AppID() != app {
-		return Version{}, ErrUnavailable
+		return Version{}, Source{}, ErrUnavailable
 	}
 	v.Status = "draft"
 	v.Document = source.JSON()
-	return v, nil
+	return v, source, nil
 }
 
 // List returns bounded immutable-version headers; before=0 starts at newest.

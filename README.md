@@ -169,6 +169,11 @@ make migrate
 make migration-status
 ```
 
+Application authoring schema 1.6.0 opts into 2,000 definitions and 1 MiB of
+canonical JSON per application. Runtime entities support up to 32 fields.
+Apply migration 00093 before using the new schema. Schemas 1.0.0 through 1.5.0
+retain their original limits. See [ADR064](docs/adr/064-large-applications.md).
+
 The API defaults to loopback port 8080; the browser development server to 5173.
 The development proxy maps `/api/*` to the API. Deployment must serve frontend SPA
 fallback routes and proxy `/api` to the backend, or set public VITE_API_BASE_URL to

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
@@ -144,6 +145,16 @@ func hashComponents(doc RuntimeComponentsDoc) string {
 
 // RuntimeComponents returns the current binary's component document and hash.
 func RuntimeComponents() (RuntimeComponentsDoc, string) {
-	doc := runtimeComponents(compiler.SupportedIRVersions())
+	return RuntimeComponentsForIR(compiler.LargeApplicationIRVersion)
+}
+
+// RuntimeComponentsForIR keeps the components hash stable for legacy candidates
+// when the only new component is the opt-in large-application IR reader.
+func RuntimeComponentsForIR(version string) (RuntimeComponentsDoc, string) {
+	supported := compiler.SupportedIRVersions()
+	if version != compiler.LargeApplicationIRVersion {
+		supported = slices.DeleteFunc(supported, func(v string) bool { return v == compiler.LargeApplicationIRVersion })
+	}
+	doc := runtimeComponents(supported)
 	return doc, hashComponents(doc)
 }

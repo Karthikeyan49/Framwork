@@ -18,12 +18,13 @@ import (
 
 type Probe func(context.Context) error
 type Options struct {
-	Logger       *slog.Logger
-	Origins      []string
-	Probes       map[string]Probe
-	ProbeTimeout time.Duration
-	Register     func(*http.ServeMux)
-	AllowPOST    func(string) bool
+	Logger        *slog.Logger
+	Origins       []string
+	Probes        map[string]Probe
+	ProbeTimeout  time.Duration
+	Register      func(*http.ServeMux)
+	AllowPOST     func(string) bool
+	POSTBodyLimit func(string) int64
 }
 type ErrorResponse struct {
 	Code      string `json:"code"`
@@ -188,7 +189,11 @@ func middleware(next http.Handler, opts Options) http.Handler {
 				return
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		limit := int64(1 << 20)
+		if r.Method == http.MethodPost && opts.POSTBodyLimit != nil {
+			limit = opts.POSTBodyLimit(r.URL.Path)
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		// Bodies are accepted only on an explicitly registered write-route allowlist.
 		if (r.ContentLength > 0 || len(r.TransferEncoding) > 0) && !(r.Method == http.MethodPost && opts.AllowPOST != nil && opts.AllowPOST(r.URL.Path)) {
 			Error(w, r, http.StatusRequestEntityTooLarge, "body_not_allowed", "Request bodies are not accepted")

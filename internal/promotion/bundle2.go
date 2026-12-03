@@ -346,11 +346,15 @@ func buildCandidate(in BuildInput) (Candidate, compiler.Program, error) {
 		in.Volume = DefaultVolume(in.Base == nil)
 	}
 
-	set, setJSON, setHash, err := intent.ParseRequirementSet(in.Requirements.Body)
+	parseRequirements, parseAcceptance := intent.ParseRequirementSet, intent.ParseAcceptanceSpec
+	if ir.Application.SchemaVersion == metadata.LargeApplicationSchemaVersion {
+		parseRequirements, parseAcceptance = intent.ParseLargeRequirementSet, intent.ParseLargeAcceptanceSpec
+	}
+	set, setJSON, setHash, err := parseRequirements(in.Requirements.Body)
 	if err != nil || !bytes.Equal(setJSON, in.Requirements.Body) || setHash != in.Requirements.Hash || set.AppID != in.AppID || in.Requirements.Version < 1 {
 		return Candidate{}, compiler.Program{}, gateError("stored requirement set is not canonical or does not match its row")
 	}
-	spec, specJSON, specHash, err := intent.ParseAcceptanceSpec(in.Acceptance.Body)
+	spec, specJSON, specHash, err := parseAcceptance(in.Acceptance.Body)
 	if err != nil || !bytes.Equal(specJSON, in.Acceptance.Body) || specHash != in.Acceptance.Hash || spec.RequirementsHash != setHash || in.Acceptance.RequirementsHash != setHash || !tenant.ValidID(in.Acceptance.ID) || !tenant.ValidID(in.Acceptance.AuthorID) {
 		return Candidate{}, compiler.Program{}, gateError("stored acceptance spec is not canonical or does not match its row")
 	}
@@ -421,7 +425,7 @@ func buildCandidate(in BuildInput) (Candidate, compiler.Program, error) {
 	if err != nil {
 		return Candidate{}, compiler.Program{}, gateError("policy bundle is invalid")
 	}
-	components, componentsHash := RuntimeComponents()
+	components, componentsHash := RuntimeComponentsForIR(ir.IRVersion)
 	baseSchema := ""
 	if in.Base != nil {
 		_, baseSchema, err = compiler.Storage(in.Base.Program)
@@ -595,14 +599,18 @@ func restoreV2(raw []byte, hash string, supported []string) (Candidate, compiler
 	}
 
 	// Requirements and independent acceptance.
-	set, setJSON, setHash, err := intent.ParseRequirementSet(b.Requirements.JSON)
+	parseRequirements, parseAcceptance := intent.ParseRequirementSet, intent.ParseAcceptanceSpec
+	if ir.Application.SchemaVersion == metadata.LargeApplicationSchemaVersion {
+		parseRequirements, parseAcceptance = intent.ParseLargeRequirementSet, intent.ParseLargeAcceptanceSpec
+	}
+	set, setJSON, setHash, err := parseRequirements(b.Requirements.JSON)
 	if err != nil || !bytes.Equal(setJSON, b.Requirements.JSON) || setHash != b.Requirements.Hash || set.AppID != b.AppID || b.Requirements.Version < 1 || b.Requirements.PolicyVersion != intent.RequirementPolicyVersion {
 		return Candidate{}, compiler.Program{}, gateError("requirement set is not canonical or does not match its hash")
 	}
 	if err = intent.CheckFloors(set, st.Class); err != nil {
 		return Candidate{}, compiler.Program{}, gateError("requirement floors: %v", err)
 	}
-	spec, specJSON, specHash, err := intent.ParseAcceptanceSpec(b.Acceptance.JSON)
+	spec, specJSON, specHash, err := parseAcceptance(b.Acceptance.JSON)
 	if err != nil || !bytes.Equal(specJSON, b.Acceptance.JSON) || specHash != b.Acceptance.Hash || spec.RequirementsHash != setHash || b.Acceptance.RequirementsHash != setHash {
 		return Candidate{}, compiler.Program{}, gateError("acceptance spec is not canonical or not bound to the requirement set")
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
+	"github.com/Karthikeyan49/Framwork/internal/metadata"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
 )
@@ -21,7 +22,7 @@ var ErrNotFound = errors.New("release artifact not found")
 // is the version the caller read (0 for none); a different head is a conflict
 // (SQLSTATE 55000) so concurrent editors cannot overwrite each other.
 func (Store) AppendRequirements(ctx context.Context, q postgres.Executor, a tenant.Access, app string, expected int64, canonical []byte) (StoredRequirements, error) {
-	if a.TenantID() == "" || app == "" || expected < 0 || expected >= 1000000 || len(canonical) < 2 || len(canonical) > 262144 {
+	if a.TenantID() == "" || app == "" || expected < 0 || expected >= 1000000 || len(canonical) < 2 || len(canonical) > metadata.MaxLargeBytes {
 		return StoredRequirements{}, ErrGate
 	}
 	var version int64

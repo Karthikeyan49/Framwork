@@ -261,7 +261,7 @@ func nullIfNone(b []byte) any {
 // its lease comes back EXPIRED (its usage is charged either way).
 func (Store) Finish(ctx context.Context, q postgres.Executor, f FinishArgs) (ProposalStatus, error) {
 	if !tenant.ValidID(f.Proposal) || f.App == "" || f.Attempts < 0 || f.Attempts > maxAttemptRows || f.InputTokens < 0 || f.InputTokens > maxDBTokens || f.OutputTokens < 0 || f.OutputTokens > maxDBTokens ||
-		(len(f.Body) > 0 && f.ProposalHash != apiDigest(f.Body)) || (len(f.Body) == 0 && f.ProposalHash != "") {
+		len(f.Body) > maxLargeOutputBytes || (len(f.Body) > 0 && f.ProposalHash != apiDigest(f.Body)) || (len(f.Body) == 0 && f.ProposalHash != "") {
 		return "", &PortError{Kind: ErrInvalidRequest}
 	}
 	var derived, diagnostics any

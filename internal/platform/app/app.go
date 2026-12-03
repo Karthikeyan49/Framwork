@@ -285,7 +285,7 @@ func Run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	identityProbe := func(ctx context.Context) error {
 		return (identity.Store{}).Ready(ctx, db)
 	}
-	handler := httpserver.Handler(httpserver.Options{Logger: logger, Origins: c.CORSOrigins, Register: func(mux *http.ServeMux) { accessAPI.Register(mux); signIn.Register(mux) }, AllowPOST: func(path string) bool { return accessAPI.AcceptsPOST(path) || signIn.AcceptsPOST(path) }, ProbeTimeout: c.DependencyTimeout, Probes: map[string]httpserver.Probe{"postgres": func(ctx context.Context) error { return postgres.Ping(ctx, db) }, "redis": redis.Ping, "workflows": func(ctx context.Context) error {
+	handler := httpserver.Handler(httpserver.Options{Logger: logger, Origins: c.CORSOrigins, Register: func(mux *http.ServeMux) { accessAPI.Register(mux); signIn.Register(mux) }, AllowPOST: func(path string) bool { return accessAPI.AcceptsPOST(path) || signIn.AcceptsPOST(path) }, POSTBodyLimit: access.POSTBodyLimit, ProbeTimeout: c.DependencyTimeout, Probes: map[string]httpserver.Probe{"postgres": func(ctx context.Context) error { return postgres.Ping(ctx, db) }, "redis": redis.Ping, "workflows": func(ctx context.Context) error {
 		if !c.WorkflowsEnabled {
 			return nil
 		}

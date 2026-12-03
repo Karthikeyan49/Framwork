@@ -31,8 +31,12 @@ const IntegrityCompilerVersion = "1.4.0"
 const ToolWorkflowIRVersion = "1.5.0"
 const ToolWorkflowCompilerVersion = "1.5.0"
 
+const LargeApplicationIRVersion = "1.6.0"
+const LargeApplicationCompilerVersion = "1.6.0"
+const MaxIRBytes = 4 << 20
+
 func SupportedIRVersions() []string {
-	return []string{IRVersion, RuleIRVersion, WorkflowIRVersion, ApprovalIRVersion, IntegrityIRVersion, ToolWorkflowIRVersion}
+	return []string{IRVersion, RuleIRVersion, WorkflowIRVersion, ApprovalIRVersion, IntegrityIRVersion, ToolWorkflowIRVersion, LargeApplicationIRVersion}
 }
 
 const SchemaSnapshot = "hybrid-preview-v1"
@@ -320,7 +324,7 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 				definition := ruleDefinition(d.ID, metadata.Rule{EntityRef: w.EntityRef}, entity)
 				var resolver workflow.ToolResolver
 				toolErrors := false
-				if doc.SchemaVersion == metadata.ToolWorkflowSchemaVersion {
+				if metadata.ToolSchema(doc.SchemaVersion) {
 					resolver, toolErrors = toolActivities(w, path, entity, catalog.ToolCatalog, catalog.Tenant, add)
 				}
 				executable, err := workflow.CompileDefinitionWithTools(d.ID, *w, definition.Fields, []string{"local.noop"}, resolver)
@@ -395,11 +399,15 @@ func Compile(source metadata.Source, catalog Catalog) (Program, []Diagnostic) {
 		ir.IRVersion = ToolWorkflowIRVersion
 		ir.CompilerVersion = ToolWorkflowCompilerVersion
 	}
+	if doc.SchemaVersion == metadata.LargeApplicationSchemaVersion {
+		ir.IRVersion = LargeApplicationIRVersion
+		ir.CompilerVersion = LargeApplicationCompilerVersion
+	}
 	raw, err := json.Marshal(ir)
 	if err != nil {
 		return Program{}, []Diagnostic{{"", "serialization", "IR serialization failed"}}
 	}
-	if len(raw) > 4<<20 {
+	if len(raw) > MaxIRBytes {
 		return Program{}, []Diagnostic{{"", "ir_budget", "Compiled application IR exceeds the 4 MiB limit"}}
 	}
 	return Program{raw: raw, hash: digest(raw), sourceHash: digest(source.JSON())}, diagnostics

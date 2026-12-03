@@ -80,7 +80,7 @@ func (a API) sandbox(ctx context.Context, q postgres.Executor, r *http.Request, 
 			WorkspaceID string `json:"workspace_id"`
 			ToolCeiling string `json:"tool_ceiling"`
 		}
-		if readDatasetRequest(r, &body) != nil {
+		if readAuthoringRequest(r, &body, witnessRequestBytes) != nil {
 			return sandboxReply(nil, data.ErrInvalid)
 		}
 		p, v, err := a.witness(ctx, q, access, app, body.datasetWitness, false)

@@ -207,5 +207,5 @@ func (e *m13Env) m12apiParallelReads(n, attempts int, token, path string, pause 
 func (e *m12Env) useAPI(mutate func(*access.API)) {
 	api := access.API{DB: e.f.db, Auth: e.f.verifier, Policy: policy.Native{}, Audit: audit.Postgres{}, Registry: m3Registry(e.t), PreviewEnabled: true, WorkflowsEnabled: true}
 	mutate(&api)
-	e.h = httpserver.Handler(httpserver.Options{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Register: api.Register, AllowPOST: api.AcceptsPOST})
+	e.h = httpserver.Handler(httpserver.Options{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Register: api.Register, AllowPOST: api.AcceptsPOST, POSTBodyLimit: access.POSTBodyLimit})
 }

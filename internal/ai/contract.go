@@ -31,18 +31,21 @@ const (
 // Server-side ceilings. None of them is caller-controlled; configuration may
 // lower a ceiling, never raise it.
 const (
-	MaxRequestRunes   = 4000
-	MaxOperations     = 50
-	MaxContextBytes   = 64 << 10
-	MaxOutputBytes    = 256 << 10
-	MaxAttempts       = 3
-	MaxListItems      = 50
-	MaxTextRunes      = 2000
-	MaxDiagnostics    = 40
-	MaxProviderBytes  = 1 << 20
-	MaxJSONDepth      = 32
-	DefaultWallClock  = 60 * time.Second
-	DefaultDailyToken = 200_000
+	MaxRequestRunes       = 4000
+	MaxOperations         = 50
+	MaxContextBytes       = 64 << 10
+	MaxOutputBytes        = 256 << 10
+	maxLargeContextBytes  = 2 << 20
+	maxLargeOutputBytes   = metadata.MaxLargeBytes
+	maxLargeProviderBytes = 8 << 20
+	MaxAttempts           = 3
+	MaxListItems          = 50
+	MaxTextRunes          = 2000
+	MaxDiagnostics        = 40
+	MaxProviderBytes      = 1 << 20
+	MaxJSONDepth          = 32
+	DefaultWallClock      = 60 * time.Second
+	DefaultDailyToken     = 200_000
 )
 
 // Task names what a model is asked to do. The set is closed.
@@ -79,12 +82,13 @@ type Usage struct {
 
 // ProviderRequest is the only thing a provider adapter ever sees.
 type ProviderRequest struct {
-	Task            Task            `json:"task"`
-	TemplateVersion string          `json:"template_version"`
-	Segments        []Segment       `json:"segments"`
-	OutputSchema    json.RawMessage `json:"output_schema"`
-	MaxOutputTokens int             `json:"max_output_tokens"`
-	Attempt         int             `json:"attempt"`
+	Task             Task            `json:"task"`
+	TemplateVersion  string          `json:"template_version"`
+	Segments         []Segment       `json:"segments"`
+	OutputSchema     json.RawMessage `json:"output_schema"`
+	MaxOutputTokens  int             `json:"max_output_tokens"`
+	Attempt          int             `json:"attempt"`
+	largeApplication bool
 }
 
 // ProviderResponse is what an adapter returns. Payload is untrusted bytes.
@@ -255,10 +259,11 @@ type ContextInput struct {
 
 // Context is the canonical, redacted, size-checked bundle.
 type Context struct {
-	Version  string
-	Segments []Segment
-	Hash     string
-	Bytes    int
+	Version          string
+	Segments         []Segment
+	Hash             string
+	Bytes            int
+	largeApplication bool
 }
 
 // Budget bounds one run. The platform derives it from configuration and the tenant's

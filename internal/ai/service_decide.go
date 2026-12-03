@@ -305,7 +305,7 @@ func (s *Service) Confirm(ctx context.Context, q postgres.Executor, a tenant.Acc
 	case err != nil:
 		return ConfirmResult{}, err
 	default:
-		parsed, _, _, perr := intent.ParseRequirementSet(row.Body)
+		parsed, _, _, perr := intent.ParseLargeRequirementSet(row.Body)
 		if perr != nil {
 			return ConfirmResult{}, refuse(ErrRequirementsInvalid)
 		}

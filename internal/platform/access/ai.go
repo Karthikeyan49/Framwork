@@ -396,7 +396,7 @@ func (a API) aiPlatform(ctx context.Context, q postgres.Executor, access tenant.
 	case err != nil:
 		return in, err
 	default:
-		if set, _, _, perr := intent.ParseRequirementSet(stored.Body); perr == nil {
+		if set, _, _, perr := intent.ParseLargeRequirementSet(stored.Body); perr == nil {
 			in.Requirements = &set
 		}
 	}

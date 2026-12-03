@@ -12,7 +12,7 @@ import (
 // Restore reads an already compiled immutable release. It never invokes Compile
 // or replaces its compiler version with the current binary's version.
 func Restore(raw []byte, expectedHash string, supportedIR []string) (Program, error) {
-	if len(raw) == 0 || len(raw) > 4<<20 || digest(raw) != expectedHash {
+	if len(raw) == 0 || len(raw) > MaxIRBytes || digest(raw) != expectedHash {
 		return Program{}, errors.New("stored release integrity failure")
 	}
 	var ir IR
@@ -49,6 +49,9 @@ func Restore(raw []byte, expectedHash string, supportedIR []string) (Program, er
 	// versions deliberately keep their historical compiler provenance and are not narrowed by this check.
 	if ir.IRVersion == ToolWorkflowIRVersion && (ir.Application.SchemaVersion != metadata.ToolWorkflowSchemaVersion || ir.CompilerVersion != ToolWorkflowCompilerVersion) {
 		return Program{}, errors.New("invalid stored tool contract")
+	}
+	if ir.IRVersion == LargeApplicationIRVersion && (ir.Application.SchemaVersion != metadata.LargeApplicationSchemaVersion || ir.CompilerVersion != LargeApplicationCompilerVersion) {
+		return Program{}, errors.New("invalid stored large application contract")
 	}
 	if validateStoredRules(ir) != nil {
 		return Program{}, errors.New("stored rule model disagrees with application")

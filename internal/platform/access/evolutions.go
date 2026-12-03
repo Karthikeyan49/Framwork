@@ -74,7 +74,7 @@ func (a API) evolution(ctx context.Context, q postgres.Executor, r *http.Request
 			ExpectedBinding int64                    `json:"expected_binding"`
 			Intent          compiler.EvolutionIntent `json:"intent"`
 		}
-		if readDatasetRequest(r, &body) != nil {
+		if readAuthoringRequest(r, &body, witnessRequestBytes) != nil {
 			return evolutionReply(nil, data.ErrInvalid)
 		}
 		p, v, err := a.witness(ctx, q, access, app, body.datasetWitness, false)

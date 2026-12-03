@@ -9,10 +9,11 @@ JSON Schema: remote refs, defaults, custom keywords and executable constructors 
 rejected. Page components and expression operators are allowlisted. IDs, lengths,
 array sizes and numeric limits are validated before typed decoding.
 
-Registered versions are immutable: 1.0.0 (application-v1), 1.1.0 (rule DSL2),
-1.2.0 (workflow DSL2, `local.noop` activities) and 1.3.0 (ADR100 opt-in tools).
-application-v1.3.schema.json is identical to 1.2.0 except that an activity is
-`oneOf` the unchanged local shape or a tool shape `{tool_ref, version,
+Registered versions are immutable. Schema 1.0.0 is the original contract,
+1.1.0 adds rule DSL2, 1.2.0 adds workflow DSL2 with local activities,
+1.3.0 adds tenant approval roles, and 1.4.0 adds governed unique fields.
+ADR100's 1.5.0 adds tool activities. Its activity schema admits the unchanged
+local shape or a tool shape `{tool_ref, version,
 inputs{name: field id}, retry}` (1–32 inputs, no timeout or compensation). The
 tool ref/version must resolve in the operator-owned trusted tool catalog at
 compile time; authoring never declares hosts, methods, secrets or delivery
@@ -38,3 +39,9 @@ the explicit DSL2.0/2.1 contracts. The compiler validates eligible scalar types
 and budgets (eight unique fields/entity,32/application). Runtime enforcement
 requires registered, independently verified READY constraints; a valid draft
 does not provision them. See ADR044 and the R3c implementation report.
+
+
+ADR064's 1.6.0 keeps the 1.5.0 definition shapes and admits up to 2,000 definitions
+and 1 MiB of canonical JSON. The compiler's runtime field budget is 32 for every
+version. Versions 1.0.0 through 1.5.0 keep the 500-definition and 256 KiB
+ceilings. The schema files are pinned in [SHA256SUMS.md](SHA256SUMS.md).

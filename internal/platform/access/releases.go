@@ -238,15 +238,36 @@ func (a API) release(ctx context.Context, q postgres.Executor, r *http.Request, 
 	return result, nil
 }
 
+// releaseAuthoringLimit selects the budget from the current immutable draft.
+func releaseAuthoringLimit(ctx context.Context, q postgres.Executor, a tenant.Access, app string) (int, error) {
+	var large bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+  SELECT 1 FROM control.metadata_heads h JOIN control.metadata_versions m
+   ON (m.tenant_id,m.app_id,m.revision)=(h.tenant_id,h.id,h.revision)
+  WHERE h.tenant_id=$1 AND h.id=$2 AND m.schema_version=$3)`, a.TenantID(), app, metadata.LargeApplicationSchemaVersion).Scan(&large)
+	if large {
+		return draftRequestBytes, err
+	}
+	return metadata.MaxBytes + metadata.RequestEnvelopeBytes, err
+}
+
 func (a API) postRequirements(ctx context.Context, q postgres.Executor, r *http.Request, access tenant.Access, app string, evidence *audit.Entry) (reply, error) {
 	var body struct {
 		ExpectedVersion int64           `json:"expected_version"`
 		Requirements    json.RawMessage `json:"requirements"`
 	}
-	if readDatasetRequest(r, &body) != nil || body.ExpectedVersion < 0 || body.ExpectedVersion >= 1000000 {
+	limit, err := releaseAuthoringLimit(ctx, q, access, app)
+	if err != nil {
+		return reply{}, err
+	}
+	if readAuthoringRequest(r, &body, limit) != nil || body.ExpectedVersion < 0 || body.ExpectedVersion >= 1000000 {
 		return denied(400, "invalid_release_request", "Request body is invalid"), nil
 	}
-	set, canonical, hash, err := intent.ParseRequirementSet(body.Requirements)
+	parse := intent.ParseRequirementSet
+	if limit == draftRequestBytes {
+		parse = intent.ParseLargeRequirementSet
+	}
+	set, canonical, hash, err := parse(body.Requirements)
 	if err != nil {
 		return reply{}, err
 	}
@@ -283,18 +304,26 @@ func (a API) postAcceptance(ctx context.Context, q postgres.Executor, r *http.Re
 		RequirementsVersion int64           `json:"requirements_version"`
 		Acceptance          json.RawMessage `json:"acceptance"`
 	}
-	if readDatasetRequest(r, &body) != nil || body.RequirementsVersion < 1 || body.RequirementsVersion >= 1000000 {
+	limit, err := releaseAuthoringLimit(ctx, q, access, app)
+	if err != nil {
+		return reply{}, err
+	}
+	if readAuthoringRequest(r, &body, limit) != nil || body.RequirementsVersion < 1 || body.RequirementsVersion >= 1000000 {
 		return denied(400, "invalid_release_request", "Request body is invalid"), nil
 	}
 	row, err := a.store().Requirements(ctx, q, access, app, body.RequirementsVersion)
 	if err != nil {
 		return reply{}, err
 	}
-	set, _, setHash, err := intent.ParseRequirementSet(row.Body)
+	set, _, setHash, err := intent.ParseLargeRequirementSet(row.Body)
 	if err != nil || setHash != row.Hash {
 		return denied(409, "release_conflict", "The stored requirement set cannot be read"), nil
 	}
-	spec, canonical, _, err := intent.ParseAcceptanceSpec(body.Acceptance)
+	parse := intent.ParseAcceptanceSpec
+	if limit == draftRequestBytes {
+		parse = intent.ParseLargeAcceptanceSpec
+	}
+	spec, canonical, _, err := parse(body.Acceptance)
 	if err != nil {
 		return reply{}, err
 	}
@@ -412,11 +441,7 @@ func (a API) postCandidate(ctx context.Context, q postgres.Executor, r *http.Req
 		return denied(400, "invalid_release_request", "Request body is invalid; authority-bearing fields are derived by the server"), nil
 	}
 	store := a.store()
-	version, err := a.Registry.Get(ctx, q, access, app, body.Revision)
-	if err != nil {
-		return reply{}, err
-	}
-	source, err := a.Registry.Parse(version.Document)
+	version, source, err := a.Registry.GetSource(ctx, q, access, app, body.Revision)
 	if err != nil {
 		return reply{}, err
 	}
@@ -590,7 +615,7 @@ func (a API) staleness(ctx context.Context, q postgres.Executor, access tenant.A
 	}
 	bound := promotion.BoundState{BaseRelease: b.BaseRelease, BaseGeneration: b.BaseGeneration, BaseSchemaHash: b.Dependencies.BaseSchemaHash, PolicyBundleHash: b.Dependencies.PolicyBundleHash, ToolPins: b.Dependencies.ToolPins,
 		IRVersion: b.IR.Version, RiskPolicyVersion: b.Risk.PolicyVersion, RiskLevel: level, RiskFacts: b.Risk.Facts, EvidenceHash: b.Sandbox.EvidenceHash, ComponentsHash: b.RuntimeContract.ComponentsHash}
-	_, componentsHash := promotion.RuntimeComponents()
+	_, componentsHash := promotion.RuntimeComponentsForIR(b.IR.Version)
 	current := promotion.CurrentState{ActiveRelease: baseHash, ActiveGeneration: baseGeneration, BaseSchemaHash: baseSchema, PolicyBundleHash: policyHash, ToolStatus: status,
 		SupportedIR: compiler.SupportedIRVersions(), Volume: promotion.DefaultVolume(baseHash == ""), Evidence: evidenceState, ComponentsHash: componentsHash}
 	return promotion.Staleness(bound, current), nil

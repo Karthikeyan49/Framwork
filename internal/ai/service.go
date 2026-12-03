@@ -273,6 +273,14 @@ func (s *Service) Admit(ctx context.Context, q postgres.Executor, a tenant.Acces
 		}
 	}
 	reserve := reserveFor(limits, len(version.Document), len(in.Request), len(schema))
+	if doc.SchemaVersion == metadata.LargeApplicationSchemaVersion {
+		// Rows repeat semantic identifiers and add hashes, labels and editability.
+		// Scale the reservation with the draft so a small opt-in draft can
+		// still use the ordinary daily budget.
+		contextBytes := min(maxLargeContextBytes, len(version.Document)+512*len(doc.Definitions)+len(in.Request)+4096)
+		per := estimateTokens(contextBytes+len(schema)+repairOverheadBytes) + int64(limits.MaxOutputTokens)
+		reserve = min(maxReserve, int64(limits.MaxAttempts)*per)
+	}
 	requestHash := apiDigest([]byte(in.Request))
 	lease := int((limits.WallClock + leaseMargin + time.Second - 1) / time.Second)
 	id, err := st.Begin(ctx, q, a, BeginArgs{App: in.App, Kind: in.Kind, RequestHash: requestHash, DraftRevision: head, DraftHash: version.SourceHash,

@@ -31,6 +31,7 @@ var metadataSchemaFiles = map[string]string{
 	"1.3.0": "application-v1.3.schema.json",
 	"1.4.0": "application-v1.4.schema.json",
 	"1.5.0": "application-v1.5.schema.json",
+	"1.6.0": "application-v1.6.schema.json",
 }
 
 var patchSchemas sync.Map // document schema version -> json.RawMessage

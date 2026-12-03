@@ -3,7 +3,11 @@ package access
 import (
 	"errors"
 	"io"
+	"regexp"
 	"sync"
+
+	"github.com/Karthikeyan49/Framwork/internal/compiler"
+	"github.com/Karthikeyan49/Framwork/internal/metadata"
 )
 
 // BodyBudget bounds the request-body bytes that serve holds in memory before the database admission slot (independent review F-01 of
@@ -26,15 +30,34 @@ type BodyBudget struct {
 	bySubject  map[string]int64
 }
 
-// The defaults: the share of one identity is above the largest body the front door admits (1 MiB), so an honest upload is always
-// admitted, and the total allows 16 identities to hold a share each.
+const (
+	draftRequestBytes   = metadata.MaxLargeBytes + metadata.RequestEnvelopeBytes
+	witnessRequestBytes = compiler.MaxIRBytes + metadata.RequestEnvelopeBytes
+)
+
+var witnessPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(sandboxes|datasets|datasets/[0-9a-f-]{36}/(bindings|evolutions))$`)
+var releaseAuthoringPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(requirements|acceptance-specs)$`)
+
+// POSTBodyLimit is shared by transport and authenticated body replay.
+func POSTBodyLimit(path string) int64 {
+	switch {
+	case metadataPOST.MatchString(path), releaseAuthoringPOST.MatchString(path):
+		return draftRequestBytes
+	case witnessPOST.MatchString(path):
+		return witnessRequestBytes
+	default:
+		return 1 << 20
+	}
+}
+
+// Keep the share above one full witness while retaining the shared 32 MiB cap.
 const (
 	DefaultBodyBudgetBytes   int64 = 32 << 20
-	DefaultBodyBudgetPerUser int64 = 2 << 20
+	DefaultBodyBudgetPerUser int64 = witnessRequestBytes + 1
 )
 
 // NewBodyBudget returns a budget of total bytes in flight, at most perSubject of them for one identity. Keep perSubject above the
-// largest body the front door admits (1 MiB), or a body of that size can never be read.
+// largest body the front door admits, or a body of that size can never be read.
 func NewBodyBudget(total, perSubject int64) *BodyBudget {
 	return &BodyBudget{total: total, perSubject: perSubject, bySubject: map[string]int64{}}
 }

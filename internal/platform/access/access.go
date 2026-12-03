@@ -291,13 +291,13 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	// buffered is booked as it arrives, per verified identity and in all (BodyBudget), and a read whose bytes do not fit is stopped
 	// and refused: without it one token could pin 1.14 MiB per connection (review F-01), and booking the declared length instead of
 	// the received bytes let identities without a membership fill the budget with requests that sent no body (review F-06). The
-	// handlers keep their own limits and error codes: they read the replay, which ends with the error of the front door's 1 MiB cap
+	// handlers keep their own limits and error codes: they read the replay, which ends with the front door's route cap
 	// when the body was larger, exactly as the live body would have.
 	preRead := preError == nil && !localCommand && !retryRelease && r.Method == http.MethodPost && r.Body != nil && (r.ContentLength != 0 || len(r.TransferEncoding) > 0)
 	var body []byte
 	var bodyErr error
 	if preError == nil && (localCommand || retryRelease || preRead) {
-		limit := int64(1<<20 + 1)
+		limit := POSTBodyLimit(r.URL.Path) + 1
 		if localCommand {
 			limit = data.MaxRecordBytes + 1
 		}
@@ -323,7 +323,7 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case retryRelease:
-			if readErr != nil || len(body) > 1<<20 {
+			if readErr != nil || int64(len(body)) >= limit {
 				httpserver.Error(w, r, 400, "invalid_release_request", "Request body is invalid")
 				return
 			}

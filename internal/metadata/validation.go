@@ -55,6 +55,7 @@ type Validator struct {
 	approvalSchema     *js.Schema
 	integritySchema    *js.Schema
 	toolWorkflowSchema *js.Schema
+	largeSchema        *js.Schema
 }
 type noLoader struct{}
 
@@ -118,24 +119,44 @@ func compileEmbeddedSchemas() (*Validator, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Validator{old, next, workflows, approvals, integrity, toolWorkflows}, nil
+	large, e := compile("application-v1.6.schema.json", LargeApplicationSchemaVersion)
+	if e != nil {
+		return nil, e
+	}
+	return &Validator{old, next, workflows, approvals, integrity, toolWorkflows, large}, nil
 }
-func (v *Validator) Parse(raw []byte) (Source, error) { return v.parse(raw, MaxBytes) }
+func (v *Validator) Parse(raw []byte) (Source, error) {
+	return v.parse(raw, MaxBytes, MaxLargeBytes+RequestEnvelopeBytes)
+}
 
-// Persisted JSONB text may contain whitespace added by PostgreSQL. It has a
-// separate storage bound; the validated normalized source still obeys MaxBytes.
-func (v *Validator) parse(raw []byte, inputLimit int) (Source, error) {
+// Persisted JSONB text may contain whitespace added by PostgreSQL. The
+// validated normalized source still obeys the canonical bound for its version.
+func (v *Validator) parse(raw []byte, legacyInputLimit, largeInputLimit int) (Source, error) {
 	if v == nil || v.schema == nil {
 		return Source{}, ErrUnavailable
 	}
-	if len(raw) > inputLimit {
+	if len(raw) > largeInputLimit {
+		return Source{}, invalid("", "size_limit", "Metadata exceeds 1 MiB")
+	}
+	var nodes int
+	value, err := decodeJSONWithNodes(raw, largeInputLimit, maxLargeNodes, &nodes)
+	large := isLargeDocument(value)
+	if !large && len(raw) > legacyInputLimit {
 		return Source{}, invalid("", "size_limit", "Metadata exceeds 256 KiB")
 	}
-	value, err := decodeJSON(raw, inputLimit)
 	if err != nil {
+		if len(raw) <= legacyInputLimit && nodes > maxNodes {
+			return Source{}, invalid("", "complexity_limit", "JSON exceeds nesting or node limits")
+		}
 		return Source{}, err
 	}
+	if !large && nodes > maxNodes {
+		return Source{}, invalid("", "complexity_limit", "JSON exceeds nesting or node limits")
+	}
 	active := v.schema
+	if large {
+		active = v.largeSchema
+	}
 	if envelope, ok := value.(map[string]any); ok && envelope["schema_version"] == RuleSchemaVersion {
 		active = v.rulesSchema
 	}
@@ -186,11 +207,18 @@ func (v *Validator) parse(raw []byte, inputLimit int) (Source, error) {
 	}
 	// Ensure Go serialization preserves the published contract, including empty
 	// required arrays/maps and numeric spellings normalized for JSONB persistence.
-	roundTrip, err := DecodeJSON(encoded)
+	roundTripLimit, roundTripNodes := MaxBytes+RequestEnvelopeBytes, maxNodes
+	if large {
+		if len(encoded) > MaxLargeBytes {
+			return Source{}, invalid("", "size_limit", "Normalized metadata exceeds 1 MiB")
+		}
+		roundTripLimit, roundTripNodes = MaxLargeBytes, maxLargeNodes
+	}
+	roundTrip, err := decodeJSONWithNodes(encoded, roundTripLimit, roundTripNodes, nil)
 	if err != nil || active.Validate(roundTrip) != nil {
 		return Source{}, ErrInvalid
 	}
-	if len(encoded) > MaxBytes {
+	if !large && len(encoded) > MaxBytes {
 		return Source{}, invalid("", "size_limit", "Normalized metadata exceeds 256 KiB")
 	}
 	digest := sha256.Sum256(encoded)
@@ -217,8 +245,26 @@ func foldKey(s string) string {
 	return b.String()
 }
 
-func DecodeJSON(raw []byte) (any, error) { return decodeJSON(raw, MaxBytes+4096) }
+func sourceSchema(value any) string {
+	object, _ := value.(map[string]any)
+	version, _ := object["schema_version"].(string)
+	return version
+}
+
+func isLargeDocument(value any) bool { return sourceSchema(value) == LargeApplicationSchemaVersion }
+
+func DecodeJSON(raw []byte) (any, error) { return decodeJSON(raw, MaxBytes+RequestEnvelopeBytes) }
+
+// DecodeArtifactJSON keeps the strict decoder for application-bearing envelopes,
+// whose byte and node budgets exceed those of ordinary typed requests.
+func DecodeArtifactJSON(raw []byte, maxBytes, documents int) (any, error) {
+	return decodeJSONWithNodes(raw, maxBytes, documents*maxLargeNodes+256, nil)
+}
 func decodeJSON(raw []byte, maxBytes int) (any, error) {
+	return decodeJSONWithNodes(raw, maxBytes, maxNodes, nil)
+}
+
+func decodeJSONWithNodes(raw []byte, maxBytes, nodeLimit int, count *int) (any, error) {
 	// Bytes that are not UTF-8, and the escape of half of a surrogate pair that the other half does not complete, would be decoded as U+FFFD: two different texts, one
 	// value (independent review of the follow-up, FU-05; the tool gateway, the catalog and the AI provider refuse both since TS-04 and TF-07).
 	if len(raw) == 0 || len(raw) > maxBytes || !utf8.Valid(raw) || tools.HasLoneSurrogateEscape(raw) {
@@ -230,7 +276,7 @@ func decodeJSON(raw []byte, maxBytes int) (any, error) {
 	var read func(int) (any, error)
 	read = func(depth int) (any, error) {
 		nodes++
-		if depth > 32 || nodes > 16000 {
+		if depth > 32 || nodes > nodeLimit {
 			return nil, invalid("", "complexity_limit", "JSON exceeds nesting or node limits")
 		}
 		token, err := dec.Token()
@@ -325,6 +371,9 @@ func decodeJSON(raw []byte, maxBytes int) (any, error) {
 		}
 	}
 	value, err := read(0)
+	if count != nil {
+		*count = nodes
+	}
 	if err != nil {
 		return nil, err
 	}

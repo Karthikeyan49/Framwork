@@ -32,7 +32,7 @@ never creates a tenant role or grants approval authority. See ADR036.
 ADR100 adds opt-in schema 1.5.0 (`ToolWorkflowSchemaVersion`): identical to 1.4.0
 (and so to 1.3.0's tenant approval roles and DSL 2.1) except a workflow activity may
 be `{tool_ref, version, inputs{name: field}, retry}` with no timeout or compensation.
-`WorkflowSchema(v)` is true for 1.2.0 through 1.5.0; use it wherever 1.2.0 selects
+`WorkflowSchema(v)` is true for 1.2.0 through 1.6.0; use it wherever 1.2.0 selects
 workflow/rule V2 semantics. Schemas 1.0.0-1.4.0 are unchanged; 1.3.0 and 1.4.0 never
 admit a tool activity (the milestone line first used 1.3.0 for tools and moved to 1.5.0
 when it was integrated with the remediation line that owns 1.3.0 and 1.4.0).
@@ -51,3 +51,10 @@ conflicts (`CURRENT_DIVERGED`, `ADD_COLLISION`, `STALE_EXPECTED_HASH`,
 sorted, order independent and idempotent. The merged document is only a draft:
 append it as a new revision and recompile, re-sandbox and re-accept it; a rebase
 never carries an approval, acceptance or release across.
+
+
+ADR064 adds opt-in authoring schema 1.6.0. Set the version on the application
+envelope and each definition. The canonical JSON cap is 1 MiB, the definition
+cap is 2,000, and the strict decoding depth remains 32 with a 64,000-value node
+budget. JSONB storage has an additional whitespace allowance. Tool activities
+and governed integrity remain available under this schema.

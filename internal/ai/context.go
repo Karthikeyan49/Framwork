@@ -158,6 +158,8 @@ func (g *gateway) BuildContext(in ContextInput) (Context, error) {
 	}
 
 	patch := in.Task == TaskApplicationPatch
+	large := in.Draft.SchemaVersion == metadata.LargeApplicationSchemaVersion
+	limit := contextByteLimit(large)
 	rows := make([]definitionRow, 0, len(in.Draft.Definitions))
 	bodies := 0
 	for _, d := range in.Draft.Definitions {
@@ -175,7 +177,7 @@ func (g *gateway) BuildContext(in ContextInput) (Context, error) {
 				// The bundle holds every body, so the bundle is over the cap as soon as the bodies are: the refusal is certain, and
 				// the definitions that remain are not redacted for it. A draft may hold 256 KiB, and redaction costs a few
 				// microseconds a byte (independent review PF-11).
-				if bodies += len(body); bodies > MaxContextBytes {
+				if bodies += len(body); bodies > limit {
 					return Context{}, ErrContextTooLarge
 				}
 			}
@@ -276,10 +278,10 @@ func (g *gateway) BuildContext(in ContextInput) (Context, error) {
 	for _, s := range segments {
 		total += len(s.Text)
 	}
-	if total > MaxContextBytes {
+	if total > limit {
 		return Context{}, ErrContextTooLarge
 	}
-	c := Context{Version: ContextVersion, Segments: segments, Bytes: total}
+	c := Context{Version: ContextVersion, Segments: segments, Bytes: total, largeApplication: large}
 	c.Hash = contextHash(c)
 	return c, nil
 }
@@ -312,6 +314,13 @@ func contextHash(c Context) string {
 	return sha256Hex(raw)
 }
 
+func contextByteLimit(large bool) int {
+	if large {
+		return maxLargeContextBytes
+	}
+	return MaxContextBytes
+}
+
 // checkContext refuses a context the gateway did not build: a wrong version, a
 // changed byte, a TRUSTED segment that is not the template's instruction text, an
 // UNTRUSTED segment that is not wrapped, or one over the cap.
@@ -342,7 +351,7 @@ func (g *gateway) checkContext(c Context, task Task) error {
 			return bad("has an unlabelled segment")
 		}
 	}
-	if total > MaxContextBytes {
+	if total > contextByteLimit(c.largeApplication) {
 		return ErrContextTooLarge
 	}
 	if c.Hash == "" || c.Hash != contextHash(c) {

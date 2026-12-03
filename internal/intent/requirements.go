@@ -456,9 +456,9 @@ func (s RequirementSet) Hash() string {
 // sameGeneric reports whether two JSON documents are equal as generic values, so
 // an input with a differently cased, extra, missing or reordered-list member is
 // rejected even though encoding/json would accept it.
-func sameGeneric(a, b []byte) bool {
-	x, err1 := metadata.DecodeJSON(a)
-	y, err2 := metadata.DecodeJSON(b)
+func sameGeneric(a, b []byte, decode func([]byte) (any, error)) bool {
+	x, err1 := decode(a)
+	y, err2 := decode(b)
 	return err1 == nil && err2 == nil && reflect.DeepEqual(x, y)
 }
 
@@ -466,11 +466,24 @@ func sameGeneric(a, b []byte) bool {
 // unknown keys, differently cased keys, trailing data, unsorted role lists or
 // non-canonical values. It returns the canonical bytes and their hash.
 func ParseRequirementSet(raw []byte) (RequirementSet, []byte, string, error) {
+	return parseRequirementSet(raw, MaxRequirementBytes, metadata.DecodeJSON)
+}
+
+// ParseLargeRequirementSet is used for schema 1.6.0 authoring and stored sets.
+func ParseLargeRequirementSet(raw []byte) (RequirementSet, []byte, string, error) {
+	return parseRequirementSet(raw, metadata.MaxLargeBytes, decodeLargeReleaseDocument)
+}
+
+func decodeLargeReleaseDocument(raw []byte) (any, error) {
+	return metadata.DecodeArtifactJSON(raw, metadata.MaxLargeBytes, 1)
+}
+
+func parseRequirementSet(raw []byte, limit int, decode func([]byte) (any, error)) (RequirementSet, []byte, string, error) {
 	var s RequirementSet
-	if len(raw) == 0 || len(raw) > MaxRequirementBytes {
-		return s, nil, "", violation(CodeTooLarge, "", "requirement set must be 1..%d bytes", MaxRequirementBytes)
+	if len(raw) == 0 || len(raw) > limit {
+		return s, nil, "", violation(CodeTooLarge, "", "requirement set must be 1..%d bytes", limit)
 	}
-	if _, err := metadata.DecodeJSON(raw); err != nil {
+	if _, err := decode(raw); err != nil {
 		return s, nil, "", violation(CodeInvalidJSON, "", "malformed or ambiguous JSON")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -485,7 +498,7 @@ func ParseRequirementSet(raw []byte) (RequirementSet, []byte, string, error) {
 	if err != nil {
 		return RequirementSet{}, nil, "", err
 	}
-	if !sameGeneric(raw, canonical) {
+	if !sameGeneric(raw, canonical, decode) {
 		return RequirementSet{}, nil, "", violation(CodeNotCanonical, "", "document is not in canonical form (case, ordering or defaults differ)")
 	}
 	c, _ := s.canonicalized()

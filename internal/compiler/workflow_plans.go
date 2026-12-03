@@ -24,14 +24,14 @@ func (p Program) Workflow(id string) (workflow.Program, error) {
 // requires them well-formed and the runtime re-resolves each pin in the live
 // trusted catalog before any send.
 func validateStoredWorkflows(ir IR) error {
-	tools := ir.IRVersion == ToolWorkflowIRVersion
+	tools := ir.IRVersion == ToolWorkflowIRVersion || ir.IRVersion == LargeApplicationIRVersion
 	if ir.IRVersion != WorkflowIRVersion && ir.IRVersion != ApprovalIRVersion && ir.IRVersion != IntegrityIRVersion && !tools {
 		if len(ir.Workflows) != 0 {
 			return workflow.ErrInvalid
 		}
 		return nil
 	}
-	if !(ir.IRVersion == WorkflowIRVersion && ir.Application.SchemaVersion == metadata.WorkflowSchemaVersion || ir.IRVersion == ApprovalIRVersion && ir.Application.SchemaVersion == metadata.ApprovalSchemaVersion || ir.IRVersion == IntegrityIRVersion && ir.Application.SchemaVersion == metadata.IntegritySchemaVersion || tools && ir.Application.SchemaVersion == metadata.ToolWorkflowSchemaVersion) {
+	if !(ir.IRVersion == WorkflowIRVersion && ir.Application.SchemaVersion == metadata.WorkflowSchemaVersion || ir.IRVersion == ApprovalIRVersion && ir.Application.SchemaVersion == metadata.ApprovalSchemaVersion || ir.IRVersion == IntegrityIRVersion && ir.Application.SchemaVersion == metadata.IntegritySchemaVersion || ir.IRVersion == ToolWorkflowIRVersion && ir.Application.SchemaVersion == metadata.ToolWorkflowSchemaVersion || ir.IRVersion == LargeApplicationIRVersion && ir.Application.SchemaVersion == metadata.LargeApplicationSchemaVersion) {
 		return workflow.ErrInvalid
 	}
 	index := 0

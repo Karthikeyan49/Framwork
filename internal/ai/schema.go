@@ -69,16 +69,28 @@ func serverField(key string) bool {
 
 // strictTree decodes raw into a generic tree under every JSON-level rule.
 func strictTree(raw []byte) (any, *ProposalError) {
+	return strictTreeWithLimit(raw, false)
+}
+
+func strictTreeWithLimit(raw []byte, large bool) (any, *ProposalError) {
+	limit := MaxOutputBytes
+	if large {
+		limit = maxLargeOutputBytes
+	}
 	switch {
 	case len(raw) == 0:
 		return nil, proposalErr(ErrMalformed, "", "empty payload")
-	case len(raw) > MaxOutputBytes:
+	case len(raw) > limit:
 		return nil, proposalErr(ErrTooLarge, "", "payload exceeds the output limit")
 	case tools.HasLoneSurrogateEscape(raw):
 		// The decoder would store U+FFFD for it, a character that the model did not write (independent review TF-07); bytes that are not UTF-8 are refused below.
 		return nil, proposalErr(ErrMalformed, "", "payload is not one well-formed JSON document")
 	}
-	tree, err := metadata.DecodeJSONBounded(raw, MaxOutputBytes)
+	decode := func(raw []byte) (any, error) { return metadata.DecodeJSONBounded(raw, limit) }
+	if large {
+		decode = func(raw []byte) (any, error) { return metadata.DecodeArtifactJSON(raw, limit, 1) }
+	}
+	tree, err := decode(raw)
 	if err == nil {
 		return tree, nil
 	}
@@ -100,6 +112,11 @@ func strictTree(raw []byte) (any, *ProposalError) {
 // to a proposal struct; the generic tree is returned for sub-document validation.
 func decodeStrict(raw []byte, into any) (map[string]any, *ProposalError) {
 	tree, perr := strictTree(raw)
+	if _, patch := into.(*PatchProposal); patch && perr != nil && errors.Is(perr.Class, ErrTooLarge) {
+		if expanded, err := strictTreeWithLimit(raw, true); err == nil && largePatch(expanded) {
+			tree, perr = expanded, nil
+		}
+	}
 	if perr != nil {
 		return nil, perr
 	}
@@ -368,6 +385,24 @@ func validateDefinitionJSON(def json.RawMessage, version, namespace, path string
 }
 
 // ------------------------------------------------------------------ patch proposal
+
+// An expanded patch must carry at least one new-version definition and
+// every replacement must use that version. Apply still fences against the draft.
+func largePatch(value any) bool {
+	tree, _ := value.(map[string]any)
+	ops, _ := tree["operations"].([]any)
+	found := false
+	for _, item := range ops {
+		op, _ := item.(map[string]any)
+		if d, ok := op["definition"].(map[string]any); ok {
+			if d["schema_version"] != metadata.LargeApplicationSchemaVersion {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
 
 // ParsePatchProposal strictly decodes a model payload into a PatchProposal. The result
 // is validated and normalised (empty lists are non-nil, acceptance cases are

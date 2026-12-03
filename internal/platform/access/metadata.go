@@ -42,11 +42,12 @@ func (a API) metadata(ctx context.Context, q postgres.Executor, r *http.Request,
 		if err != nil || (contentType != "application/json" && contentType != "application/yaml") {
 			return denied(415, "unsupported_media_type", "Use application/json or application/yaml"), nil
 		}
-		raw, err := io.ReadAll(io.LimitReader(r.Body, metadata.MaxBytes+4097))
-		if err != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, draftRequestBytes+1))
+		var tooLarge *http.MaxBytesError
+		if err != nil && !errors.As(err, &tooLarge) {
 			return reply{}, err
 		}
-		if len(raw) > metadata.MaxBytes+4096 {
+		if tooLarge != nil || len(raw) > draftRequestBytes {
 			return denied(413, "body_too_large", "Metadata request is too large"), nil
 		}
 		var value any
@@ -54,6 +55,21 @@ func (a API) metadata(ctx context.Context, q postgres.Executor, r *http.Request,
 			value, err = metadata.DecodeYAML(raw)
 		} else {
 			value, err = metadata.DecodeJSON(raw)
+		}
+		if err != nil {
+			var expanded any
+			if contentType == "application/yaml" {
+				expanded, _ = metadata.DecodeDraftRequestYAML(raw)
+			} else {
+				expanded, _ = metadata.DecodeArtifactJSON(raw, draftRequestBytes, 1)
+			}
+			envelope, _ := expanded.(map[string]any)
+			document, _ := envelope["document"].(map[string]any)
+			if document["schema_version"] == metadata.LargeApplicationSchemaVersion {
+				value, err = expanded, nil
+			} else if len(raw) > metadata.MaxBytes+metadata.RequestEnvelopeBytes {
+				return denied(413, "body_too_large", "Metadata request is too large"), nil
+			}
 		}
 		if err != nil {
 			return metadataInvalid(err), nil
@@ -96,7 +112,7 @@ func (a API) metadata(ctx context.Context, q postgres.Executor, r *http.Request,
 		if err != nil || revision < 1 || revision > 1000000000 {
 			return denied(400, "invalid_revision", "Invalid revision"), nil
 		}
-		version, err := a.Registry.Get(ctx, q, scope, app, revision)
+		version, source, err := a.Registry.GetSource(ctx, q, scope, app, revision)
 		if errors.Is(err, metadata.ErrNotFound) {
 			return denied(404, "not_found", "Metadata version not found"), nil
 		}
@@ -105,10 +121,6 @@ func (a API) metadata(ctx context.Context, q postgres.Executor, r *http.Request,
 		}
 		metadataEvidence(ctx, evidence, version)
 		if strings.HasSuffix(r.URL.Path, "/compile") {
-			source, err := a.Registry.Parse(version.Document)
-			if err != nil {
-				return reply{}, err
-			}
 			program, diagnostics := compiler.Compile(source, a.catalogFor(scope))
 			compilerVersion := compiler.Version
 			if program.Valid() {

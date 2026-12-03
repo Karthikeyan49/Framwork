@@ -11,8 +11,16 @@ import (
 // MatchesStoredSource checks the V1 normalization contract, without compiling
 // again. A future IR major version needs its own normalization implementation.
 func MatchesStoredSource(p Program, source metadata.Source) bool {
-	if !p.Valid() || !contains(SupportedIRVersions(), p.IR().IRVersion) {
+	if !p.Valid() {
 		return false
+	}
+	ir := p.IR()
+	if !contains(SupportedIRVersions(), ir.IRVersion) {
+		return false
+	}
+	entities := make(map[string]Entity, len(ir.Entities))
+	for _, entity := range ir.Entities {
+		entities[entity.ID] = entity
 	}
 	var doc metadata.Document
 	if json.Unmarshal(source.JSON(), &doc) != nil {
@@ -39,8 +47,7 @@ func MatchesStoredSource(p Program, source metadata.Source) bool {
 			normalizeValueSchema(&d.Tool.OutputSchema)
 		}
 		if d.Rule != nil && d.Rule.DSLVersion == rules.Version {
-			entity, _ := p.Entity(d.Rule.EntityRef)
-			def := ruleDefinition(d.ID, *d.Rule, entity)
+			def := ruleDefinition(d.ID, *d.Rule, entities[d.Rule.EntityRef])
 			_, cs, e := rules.CanonicalInputs(def.Fields, def.Calendars)
 			if e != nil {
 				return false
@@ -49,6 +56,6 @@ func MatchesStoredSource(p Program, source metadata.Source) bool {
 		}
 	}
 	raw, _ := json.Marshal(doc)
-	compiled, _ := json.Marshal(p.IR().Application)
+	compiled, _ := json.Marshal(ir.Application)
 	return bytes.Equal(raw, compiled)
 }

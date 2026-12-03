@@ -137,15 +137,15 @@ func TestFamilyGapsSeesTheOriginalDefect(t *testing.T) {
 		}
 	}
 	for name, body := range map[string]string{
-		"the whole integrity family":     `WHERE m.schema_version IN('1.4.0','1.5.0')`,
-		"the whole family, major.minor":  `WHERE m.schema_version IN('1.4','1.5')`,
+		"the whole integrity family":     `WHERE m.schema_version IN('1.4.0','1.5.0','1.6.0')`,
+		"the whole family, major.minor":  `WHERE m.schema_version IN('1.4','1.5','1.6')`,
 		"every member by prefix":         `WHERE m.schema_version LIKE '1.%'`,
 		"numbers that are no version":    `SELECT 1.4 + 11.4 + x1.4`,
-		"the whole workflow family":      `WHERE m.schema_version IN('1.2.0','1.3.0','1.4.0','1.5.0')`,
-		"an array literal, whole family": `WHERE m.schema_version = ANY('{1.2.0,1.3.0,1.4.0,1.5.0}'::text[])`,
-		"a list in one literal, whole":   `WHERE m.schema_version = ANY(string_to_array('1.4.0,1.5.0', ','))`,
+		"the whole workflow family":      `WHERE m.schema_version IN('1.2.0','1.3.0','1.4.0','1.5.0','1.6.0')`,
+		"an array literal, whole family": `WHERE m.schema_version = ANY('{1.2.0,1.3.0,1.4.0,1.5.0,1.6.0}'::text[])`,
+		"a list in one literal, whole":   `WHERE m.schema_version = ANY(string_to_array('1.4.0,1.5.0,1.6.0', ','))`,
 		"numbers after a comma":          `SELECT least(x,1.5), greatest(0,11.4)`,
-		"only the newest contract":       `WHERE m.schema_version='1.5.0'`,
+		"only the newest contract":       `WHERE m.schema_version='1.6.0'`,
 		"an unrelated event version":     `jsonb_build_object('schema_version','1.0.0')`,
 	} {
 		if gaps := familyGaps(body); len(gaps) != 0 {

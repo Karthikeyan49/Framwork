@@ -71,11 +71,11 @@ SELECT 'index', i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
 		t.Logf("  %s names %s", object, strings.Join(versions, ", "))
 	}
 	// The scan must see what it is for: the function that gated on 1.4.0 alone (now both), and the CHECK that lists every version.
-	if v := named["function runtime.register_unique_constraint(t uuid, a text, v bigint, h text, e text, f text, schema text, sv bigint, sh text, expected bigint)"]; len(v) < 2 {
+	if v := named["function runtime.register_unique_constraint(t uuid, a text, v bigint, h text, e text, f text, schema text, sv bigint, sh text, expected bigint)"]; len(v) != 3 {
 		t.Errorf("runtime.register_unique_constraint names %v: the scan is blind to it, or it lost 1.5.0", v)
 	}
-	if v := named["constraint control.metadata_versions.metadata_versions_schema_version_check"]; len(v) != 6 {
-		t.Errorf("the metadata_versions CHECK names %v, want all six versions", v)
+	if v := named["constraint control.metadata_versions.metadata_versions_schema_version_check"]; len(v) != 7 {
+		t.Errorf("the metadata_versions CHECK names %v, want all seven versions", v)
 	}
 	for _, kind := range []string{"function", "constraint", "policy", "trigger", "default", "view", "index"} {
 		if byKind[kind] == 0 {

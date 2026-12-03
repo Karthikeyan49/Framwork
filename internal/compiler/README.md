@@ -68,3 +68,9 @@ planner the data executor uses: `ADDITIVE` for only `ADD_ENTITY`/`ADD_OPTIONAL`
 operations, `TRANSFORM` for rename, convert, relax-required or backfill, and
 `BREAKING` (with machine-readable reasons) when the planner refuses. A zero base
 is a first release (`ADDITIVE`, `first_release`).
+
+
+ADR064 adds schema, compiler and IR 1.6.0 for up to 2,000 source definitions
+and 1 MiB of canonical metadata. The 4 MiB IR and 32 fields per runtime entity
+remain in force. Restore checks the exact schema/IR/compiler pairing and reads
+the immutable artifact. Legacy programs retain their original bytes.

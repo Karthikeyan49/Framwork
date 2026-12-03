@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
+	"github.com/Karthikeyan49/Framwork/internal/metadata"
 )
 
 // Options configures a Gateway. A zero Clock is time.Now, a zero MaxAttempts the
@@ -52,6 +53,10 @@ func (g *gateway) RunPatch(ctx context.Context, in PatchInput) (PatchRun, error)
 	}
 	if in.Compile == nil {
 		return PatchRun{}, fmt.Errorf("%w: no compile function", ErrInvalidInput)
+	}
+	large := in.Draft.SchemaVersion == metadata.LargeApplicationSchemaVersion
+	if large != in.Context.largeApplication {
+		return PatchRun{}, ErrInvalidInput
 	}
 	if err := g.checkContext(in.Context, TaskApplicationPatch); err != nil {
 		return PatchRun{}, err
