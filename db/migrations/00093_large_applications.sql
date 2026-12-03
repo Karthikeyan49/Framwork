@@ -127,45 +127,6 @@ BEGIN
   failure_code=p_failure_code,attempts=p_attempts,input_tokens=p_input_tokens,output_tokens=p_output_tokens WHERE p.tenant_id=t AND p.app_id=p_app AND p.id=p_proposal;
  RETURN p_status;
 END $$;
--- The human decision, once: READY -> APPLIED (patch) | CONFIRMED (requirements) | REJECTED.
--- APPLY and CONFIRM name the result the caller just wrote in this transaction (the
--- appended metadata revision, or requirement-set version) and the port checks that it is
--- the current head, carries the stated hash and was written by this very human. The
--- decider need not be the requester (ADR104 A3).
-CREATE FUNCTION control.ai_decide(p_app text,p_proposal uuid,p_decision text,p_expected_revision bigint,p_result_revision bigint,p_result_hash text,p_reject_reason text,p_decision_hash text) RETURNS text
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE t uuid:=iam.current_tenant_id();actor uuid:=iam.authenticated_actor();r record;head bigint;ver record;st text;
-BEGIN
- IF NOT control.release_actor_ok(t) THEN RAISE EXCEPTION 'tenant AI decider required' USING ERRCODE='42501';END IF;
- IF p_app IS NULL OR p_proposal IS NULL OR p_decision IS NULL OR p_decision NOT IN('APPLY','CONFIRM','REJECT') OR p_decision_hash IS NULL OR p_decision_hash !~ '^[0-9a-f]{64}$'
-  OR (p_decision IN('APPLY','CONFIRM') AND (p_expected_revision IS NULL OR p_result_revision IS NULL OR p_result_hash IS NULL OR p_result_hash !~ '^[0-9a-f]{64}$' OR p_reject_reason IS NOT NULL
-    OR p_expected_revision NOT BETWEEN (CASE p_decision WHEN 'APPLY' THEN 1 ELSE 0 END) AND 999999999 OR p_result_revision<>p_expected_revision+1))
-  OR (p_decision='REJECT' AND (p_expected_revision IS NOT NULL OR p_result_revision IS NOT NULL OR p_result_hash IS NOT NULL OR p_reject_reason IS NULL OR p_reject_reason NOT IN('NOT_WANTED','INCORRECT','UNSAFE','SUPERSEDED','OTHER'))) THEN
-  RAISE EXCEPTION 'invalid AI decision' USING ERRCODE='22023';END IF;
- SELECT p.kind,p.status INTO r FROM control.ai_proposals p WHERE p.tenant_id=t AND p.app_id=p_app AND p.id=p_proposal FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION 'AI proposal not found' USING ERRCODE='P0002';END IF;
- IF r.status<>'READY' THEN
-  RAISE EXCEPTION 'the AI proposal is not ready' USING ERRCODE='55000',DETAIL=CASE WHEN r.status IN('APPLIED','CONFIRMED','REJECTED') THEN 'decided' ELSE 'not_ready' END;END IF;
- IF p_decision='APPLY' THEN
-  IF r.kind<>'patch' THEN RAISE EXCEPTION 'only a patch proposal is applied' USING ERRCODE='22023';END IF;
-  SELECT h.revision INTO head FROM control.metadata_heads h WHERE h.tenant_id=t AND h.id=p_app;
-  IF NOT FOUND OR head<>p_result_revision THEN RAISE EXCEPTION 'the application draft changed' USING ERRCODE='55000',DETAIL='draft_changed';END IF;
-  SELECT v.source_hash,v.created_by INTO ver FROM control.metadata_versions v WHERE v.tenant_id=t AND v.app_id=p_app AND v.revision=p_result_revision;
-  IF NOT FOUND OR ver.source_hash<>p_result_hash OR ver.created_by<>actor THEN RAISE EXCEPTION 'the applied revision is not this decision''s write' USING ERRCODE='22023';END IF;
- ELSIF p_decision='CONFIRM' THEN
-  IF r.kind<>'requirements' THEN RAISE EXCEPTION 'only a requirement proposal is confirmed' USING ERRCODE='22023';END IF;
-  SELECT coalesce(max(s.version),0) INTO head FROM control.requirement_sets s WHERE s.tenant_id=t AND s.app_id=p_app;
-  IF head<>p_result_revision THEN RAISE EXCEPTION 'the requirement set changed' USING ERRCODE='55000',DETAIL='draft_changed';END IF;
-  SELECT s.body_hash,s.decided_by INTO ver FROM control.requirement_sets s WHERE s.tenant_id=t AND s.app_id=p_app AND s.version=p_result_revision;
-  IF NOT FOUND OR ver.body_hash<>p_result_hash OR ver.decided_by<>actor THEN RAISE EXCEPTION 'the confirmed set is not this decision''s write' USING ERRCODE='22023';END IF;
- ELSIF r.kind NOT IN('patch','requirements') THEN
-  RAISE EXCEPTION 'unknown proposal kind' USING ERRCODE='22023';
- END IF;
- st:=CASE p_decision WHEN 'APPLY' THEN 'APPLIED' WHEN 'CONFIRM' THEN 'CONFIRMED' ELSE 'REJECTED' END;
- UPDATE control.ai_proposals p SET status=st,decided_by=actor,decided_at=clock_timestamp(),reject_reason=p_reject_reason,result_revision=p_result_revision,result_hash=p_result_hash,decision_hash=p_decision_hash
-  WHERE p.tenant_id=t AND p.app_id=p_app AND p.id=p_proposal;
- RETURN st;
-END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION runtime.register_unique_constraint(t uuid,a text,v bigint,h text,e text,f text,schema text,sv bigint,sh text,expected bigint) RETURNS void
