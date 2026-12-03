@@ -18,6 +18,8 @@ var ErrBinding = errors.New("dataset binding is stale or sealed")
 var ErrNotFound = errors.New("record not found")
 var ErrBudget = errors.New("query budget exceeded")
 var ErrUnavailable = errors.New("data contract unavailable")
+var ErrDocumentIncomplete = errors.New("document incomplete")
+var ErrDocumentLimit = errors.New("document child limit exceeded")
 
 const MaxRecordBytes = 64 << 10
 const MaxPage = 100
@@ -126,15 +128,16 @@ type Aggregate struct {
 	Execution string `json:"execution,omitempty"`
 }
 type Query struct {
-	RecordID   string     `json:"record_id,omitempty"`
-	Projection []string   `json:"projection"`
-	Filter     *Filter    `json:"filter,omitempty"`
-	Sort       *Sort      `json:"sort,omitempty"`
-	Limit      int        `json:"limit"`
-	After      string     `json:"after,omitempty"`
-	Join       *Join      `json:"join,omitempty"`
-	Aggregate  *Aggregate `json:"aggregate,omitempty"`
-	Search     *Search    `json:"search,omitempty"`
+	RecordID        string     `json:"record_id,omitempty"`
+	Projection      []string   `json:"projection"`
+	Filter          *Filter    `json:"filter,omitempty"`
+	Sort            *Sort      `json:"sort,omitempty"`
+	Limit           int        `json:"limit"`
+	After           string     `json:"after,omitempty"`
+	Join            *Join      `json:"join,omitempty"`
+	Aggregate       *Aggregate `json:"aggregate,omitempty"`
+	Search          *Search    `json:"search,omitempty"`
+	RequireComplete bool       `json:"require_complete,omitempty"`
 }
 type Page struct {
 	Records   []Record         `json:"records"`
