@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
+	"github.com/Karthikeyan49/Framwork/internal/metadata"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
 )
@@ -235,7 +236,7 @@ func aggregateValueSQL(f compiler.Field, b *builder, value string) (valid, numbe
 }
 
 func canonicalAggregateSum(value string) (string, error) {
-	if len(value) == 0 || len(value) > 128 || !decimalPattern.MatchString(value) {
+	if len(value) == 0 || len(value) > 128 || !metadata.ValidFieldDecimalSyntax(value) {
 		return "", ErrUnavailable
 	}
 	n, ok := new(big.Rat).SetString(value)

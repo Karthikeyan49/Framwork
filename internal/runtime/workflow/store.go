@@ -128,7 +128,7 @@ func (s Store) Start(ctx context.Context, q postgres.Executor, a tenant.Access, 
 	if trigger == "" {
 		trigger = "manual"
 	}
-	if plan.Trigger != trigger {
+	if !plan.CanStart(trigger) {
 		return Instance{}, ErrInvalid
 	}
 	var app struct {

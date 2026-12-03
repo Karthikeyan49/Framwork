@@ -29,6 +29,9 @@ const TenantRoleVersion = "2.1.0"
 // plan uses tenant role identifiers, as TenantRoleVersion does.
 const ToolDSLVersion = "2.2.0"
 
+// RecordOutcomeDSLVersion pins create admission or decision-time record patches.
+const RecordOutcomeDSLVersion = "2.3.0"
+
 // LegacyToolDSLVersion is the M10 tool DSL without a pinned contract. Stored
 // plans keep restoring byte-for-byte; the compiler never emits it again and
 // the database derives conservative rules for it (ADR100 Amendment A1). The
@@ -72,7 +75,8 @@ type State struct {
 	// ToolContract pins the approval requirement and delivery capability of the
 	// pinned definition (DSL ToolDSLVersion only). The database derives the
 	// approval gate, resend admission and proof-of-absence rules from it.
-	ToolContract *ToolContract `json:"tool_contract,omitempty"`
+	ToolContract *ToolContract                       `json:"tool_contract,omitempty"`
+	Outcomes     map[string]metadata.ApprovalOutcome `json:"outcomes,omitempty"`
 }
 
 // ToolContract is the database-enforced subset of a trusted tool definition.
@@ -113,7 +117,17 @@ type Plan struct {
 	InitialState string        `json:"initial_state"`
 	Fields       []rules.Field `json:"fields"`
 	States       []State       `json:"states"`
+	StartOn      string        `json:"start_on,omitempty"`
 }
+
+// CanStart checks the entry point declared in the pinned plan.
+func (p Plan) CanStart(trigger string) bool {
+	if p.StartOn == "create" {
+		return trigger == "create"
+	}
+	return p.Trigger == trigger
+}
+
 type Program struct {
 	raw  []byte
 	hash string
@@ -196,10 +210,10 @@ func CompileDefinitionWithTools(id string, w metadata.Workflow, fields []rules.F
 	if e != nil {
 		return Program{}, ErrInvalid
 	}
-	p := Plan{Version: w.Version, DSLVersion: w.DSLVersion, ID: id, EntityID: w.EntityRef, Trigger: w.Trigger, TimeoutMS: w.TimeoutMS, InitialState: w.InitialState, Fields: fs, States: []State{}}
+	p := Plan{Version: w.Version, DSLVersion: w.DSLVersion, ID: id, EntityID: w.EntityRef, Trigger: w.Trigger, TimeoutMS: w.TimeoutMS, InitialState: w.InitialState, Fields: fs, States: []State{}, StartOn: w.StartOn}
 	hasTools := false
 	for _, s := range w.States {
-		x := State{ID: s.ID, Type: s.Type, Transitions: []Transition{}, Activity: s.Activity, ApprovalRoles: append([]string(nil), s.ApprovalRoles...), TimerMS: s.TimerMS, ApprovalTimeoutMS: s.ApprovalTimeoutMS}
+		x := State{ID: s.ID, Type: s.Type, Transitions: []Transition{}, Activity: s.Activity, ApprovalRoles: append([]string(nil), s.ApprovalRoles...), TimerMS: s.TimerMS, ApprovalTimeoutMS: s.ApprovalTimeoutMS, Outcomes: s.Outcomes}
 		sort.Strings(x.ApprovalRoles)
 		if x.Activity != nil && x.Activity.ToolRef != "" {
 			if tools == nil {
@@ -245,6 +259,12 @@ func CompileDefinitionWithTools(id string, w metadata.Workflow, fields []rules.F
 		}
 		p.DSLVersion = ToolDSLVersion
 	}
+	if hasRecordEffects(w) {
+		if w.DSLVersion != TenantRoleVersion {
+			return Program{}, ErrInvalid
+		}
+		p.DSLVersion = RecordOutcomeDSLVersion
+	}
 	sort.Slice(p.States, func(i, j int) bool { return p.States[i].ID < p.States[j].ID })
 	raw, e := json.Marshal(p)
 	if e != nil {
@@ -273,13 +293,19 @@ func Restore(raw []byte, hash string) (Program, error) {
 }
 func validatePlan(p Plan) error {
 	hasToolState := false
+	hasEffects := p.StartOn != ""
 	for _, s := range p.States {
 		hasToolState = hasToolState || s.IsTool()
+		hasEffects = hasEffects || len(s.Outcomes) != 0
 	}
-	pinned := p.DSLVersion == ToolDSLVersion
+	effects := p.DSLVersion == RecordOutcomeDSLVersion
+	if effects != hasEffects || p.StartOn != "" && (p.StartOn != "create" || p.Trigger != "manual") {
+		return ErrInvalid
+	}
+	pinned := p.DSLVersion == ToolDSLVersion || effects
 	legacyTools := p.DSLVersion == LegacyToolDSLVersion && hasToolState
 	withTools := pinned || legacyTools
-	if !includes([]string{Version, TenantRoleVersion, ToolDSLVersion}, p.DSLVersion) || !validID(p.ID, "workflow") || !validID(p.EntityID, "entity") || !versionPattern.MatchString(p.Version) || p.TimeoutMS < 1 || p.TimeoutMS > 604800000 || !includes([]string{"manual", "record.created", "record.updated"}, p.Trigger) || len(p.States) < 2 || len(p.States) > 100 {
+	if !includes([]string{Version, TenantRoleVersion, ToolDSLVersion, RecordOutcomeDSLVersion}, p.DSLVersion) || !validID(p.ID, "workflow") || !validID(p.EntityID, "entity") || !versionPattern.MatchString(p.Version) || p.TimeoutMS < 1 || p.TimeoutMS > 604800000 || !includes([]string{"manual", "record.created", "record.updated"}, p.Trigger) || len(p.States) < 2 || len(p.States) > 100 {
 		return ErrInvalid
 	}
 	fs, _, e := rules.CanonicalInputs(p.Fields, nil)
@@ -300,6 +326,9 @@ func validatePlan(p Plan) error {
 		}
 		last = s.ID
 		states[s.ID] = s
+		if len(s.Outcomes) != 0 && (s.Type != "approval" || !validOutcomes(p.EntityID, fs, s.Outcomes)) {
+			return ErrInvalid
+		}
 		if (s.Type == "activity") != (s.Activity != nil) || (s.Type == "approval") != (len(s.ApprovalRoles) > 0) || (s.Type == "timer") != (s.TimerMS > 0) || (s.Type == "approval") != (s.ApprovalTimeoutMS > 0) {
 			return ErrInvalid
 		}
@@ -377,7 +406,7 @@ func validatePlan(p Plan) error {
 			return ErrInvalid
 		}
 	}
-	if withTools && toolStates == 0 {
+	if withTools && !effects && toolStates == 0 {
 		return ErrInvalid
 	}
 	initial, ok := states[p.InitialState]
@@ -407,6 +436,9 @@ func validatePlan(p Plan) error {
 		return nil
 	}
 	if walk(p.InitialState) != nil || len(colors) != len(states) {
+		return ErrInvalid
+	}
+	if effects && hasToolState && !outcomesRespectToolFence(p.States, states) {
 		return ErrInvalid
 	}
 	return nil
@@ -485,8 +517,14 @@ func (p Program) MatchesDefinition(id string, w metadata.Workflow, fields []rule
 			}
 		}
 	}
+	if hasRecordEffects(w) {
+		if w.DSLVersion != TenantRoleVersion {
+			return false
+		}
+		dsl = RecordOutcomeDSLVersion
+	}
 	fs, _, e := rules.CanonicalInputs(fields, nil)
-	if e != nil || x.ID != id || x.EntityID != w.EntityRef || x.DSLVersion != dsl || x.Version != w.Version || x.Trigger != w.Trigger || x.TimeoutMS != w.TimeoutMS || x.InitialState != w.InitialState || !reflect.DeepEqual(x.Fields, fs) || len(x.States) != len(w.States) {
+	if e != nil || x.ID != id || x.EntityID != w.EntityRef || x.DSLVersion != dsl || x.Version != w.Version || x.Trigger != w.Trigger || x.StartOn != w.StartOn || x.TimeoutMS != w.TimeoutMS || x.InitialState != w.InitialState || !reflect.DeepEqual(x.Fields, fs) || len(x.States) != len(w.States) {
 		return false
 	}
 	for _, s := range w.States {
@@ -494,7 +532,7 @@ func (p Program) MatchesDefinition(id string, w metadata.Workflow, fields []rule
 		roles := append([]string(nil), s.ApprovalRoles...)
 		sort.Strings(roles)
 		tool := s.Activity != nil && s.Activity.ToolRef != ""
-		if !ok || stored.Type != s.Type || !reflect.DeepEqual(stored.Activity, s.Activity) || stored.IsTool() != tool || tool != toolHashPattern.MatchString(stored.ToolHash) || !reflect.DeepEqual(stored.ApprovalRoles, roles) || stored.TimerMS != s.TimerMS || stored.ApprovalTimeoutMS != s.ApprovalTimeoutMS || len(stored.Transitions) != len(s.Transitions) {
+		if !ok || stored.Type != s.Type || !reflect.DeepEqual(stored.Outcomes, s.Outcomes) || !reflect.DeepEqual(stored.Activity, s.Activity) || stored.IsTool() != tool || tool != toolHashPattern.MatchString(stored.ToolHash) || !reflect.DeepEqual(stored.ApprovalRoles, roles) || stored.TimerMS != s.TimerMS || stored.ApprovalTimeoutMS != s.ApprovalTimeoutMS || len(stored.Transitions) != len(s.Transitions) {
 			return false
 		}
 		for i, t := range s.Transitions {

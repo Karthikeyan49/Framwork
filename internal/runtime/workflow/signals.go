@@ -106,6 +106,12 @@ func (s Store) Signal(ctx context.Context, q postgres.Executor, a tenant.Access,
 		if e != nil {
 			return Instance{}, e
 		}
+		if outcome, ok := state.Outcomes[on]; ok {
+			if e = s.applyOutcome(ctx, q, a, x, entry, on, outcome, now); e != nil {
+				return Instance{}, e
+			}
+			step = x.StateID + ":" + on
+		}
 		enter(&x, next, now)
 	case "cancel":
 		if (terminal(x.Status) && x.Status != "DEAD") || x.Status == "COMPENSATING" {

@@ -15,6 +15,7 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/policy"
 	"github.com/Karthikeyan49/Framwork/internal/runtime/data"
+	"github.com/Karthikeyan49/Framwork/internal/runtime/workflow"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
@@ -52,6 +53,14 @@ func readDataCommand(r *http.Request, dest any) error {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(dest) != nil {
 		return data.ErrInvalid
+	}
+	if command, ok := dest.(*data.Command); ok && command.Operation != data.CreateAndStart {
+		fields, _ := value.(map[string]any)
+		for name := range fields {
+			if strings.EqualFold(name, "workflow_id") {
+				return data.ErrInvalid
+			}
+		}
 	}
 	return nil
 }
@@ -123,30 +132,7 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 	if scope.DatasetID() != "" {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("dataset_id", scope.DatasetID()), attribute.Int64("dataset_binding", scope.BindingVersion()), attribute.Int64("data_schema_generation", 1))
 	}
-	guard := func(ctx context.Context, action string, resource data.Resource) error {
-		decision := enforce(a.Policy.Decide(ctx, policy.Subject{User: u, Access: access}, action, policy.Resource{TenantID: access.TenantID(), Type: strings.Split(action, ".")[1], OwnerID: resource.OwnerID, AppID: app, EntityID: resource.EntityID, FieldID: resource.FieldID, RecordID: resource.RecordID}, policy.Context{RequestID: evidence.RequestID, TraceID: evidence.TraceID}))
-		event := *evidence
-		event.Action = action
-		event.Resource = strings.Split(action, ".")[1]
-		event.DecisionID = decision.ID
-		event.PolicyVersion = decision.Version
-		event.Allow = decision.Allow
-		event.State.EntityID = resource.EntityID
-		event.State.FieldID = resource.FieldID
-		event.State.RecordID = resource.RecordID
-		if !decision.Allow {
-			// Retain the actual denied field/row decision for the fresh denial
-			// audit after the failed command's transaction rolls back.
-			*evidence = event
-		}
-		if err := appendCheck(event); err != nil {
-			return err
-		}
-		if !decision.Allow {
-			return data.ErrDenied
-		}
-		return nil
-	}
+	guard := a.recordGuard(u, access, app, evidence, appendCheck)
 	if r.PathValue("workflow") != "" {
 		return a.previewWorkflow(ctx, q, r, u, access, evidence, scope)
 	}
@@ -181,42 +167,9 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 		}{"preview", revision, program.Hash(), program.IR(), canWrite, scope.DatasetID(), scope.BindingVersion()}}, nil
 	}
 	entity := r.PathValue("entity")
-	teams, err := (tenant.Store{}).Teams(ctx, q, access)
+	resolve, err := a.recordScopes(ctx, q, u, access, app, evidence, appendCheck)
 	if err != nil {
 		return reply{}, err
-	}
-	scopes := map[string]policy.DataScope{}
-	resolve := func(ctx context.Context, action string, resource data.Resource) (policy.DataScope, error) {
-		engine, ok := a.Policy.(policy.ScopeEngine)
-		if !ok {
-			return policy.DataScope{}, policy.ErrScope
-		}
-		key := action + ":" + resource.EntityID + ":" + resource.FieldID
-		if scope, ok := scopes[key]; ok {
-			return scope, nil
-		}
-		typ := "entity"
-		if resource.FieldID != "" {
-			typ = "field"
-		}
-		scope, e := engine.DataScope(ctx, policy.Subject{User: u, Access: access}, action, policy.Resource{TenantID: access.TenantID(), Type: typ, AppID: app, EntityID: resource.EntityID, FieldID: resource.FieldID}, policy.ScopeContext{Teams: teams, RequestID: evidence.RequestID, TraceID: evidence.TraceID})
-		entry := *evidence
-		entry.Action = strings.Replace(action, "data.", "data.scope.", 1)
-		entry.Resource = typ
-		entry.Allow = e == nil
-		entry.State.EntityID = resource.EntityID
-		entry.State.FieldID = resource.FieldID
-		raw, _ := json.Marshal(scope)
-		hash := sha256.Sum256(raw)
-		entry.State.ScopeHash = hex.EncodeToString(hash[:])
-		if er := appendCheck(entry); er != nil {
-			return policy.DataScope{}, er
-		}
-		if e != nil {
-			return policy.DataScope{}, e
-		}
-		scopes[key] = scope
-		return scope, nil
 	}
 	if r.PathValue("record") != "" {
 		return recordAccessRequest(ctx, q, r, scope, access, evidence, guard, resolve)
@@ -252,7 +205,18 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 			}
 			var record data.Record
 			before := *evidence
-			record, err = (data.Store{}).CommandWithPolicy(ctx, q, scope, access, entity, command, a.Policy, guard, resolve)
+			if command.Operation == data.CreateAndStart {
+				start := func(record data.Record) (string, error) {
+					return a.startCreatedWorkflow(ctx, q, u, access, scope, entity, command.WorkflowID, record.ID, evidence.RequestID)
+				}
+				record, err = (data.Store{}).CreateAndStartWithPolicy(ctx, q, scope, access, entity, command, a.Policy, start, guard, resolve)
+				if errors.Is(err, workflow.ErrInvalid) || errors.Is(err, workflow.ErrDenied) || errors.Is(err, workflow.ErrNotFound) || errors.Is(err, workflow.ErrConflict) {
+					evidence.Resource = "workflow"
+					return workflowResponse(workflow.Instance{}, err)
+				}
+			} else {
+				record, err = (data.Store{}).CommandWithPolicy(ctx, q, scope, access, entity, command, a.Policy, guard, resolve)
+			}
 			if err == nil {
 				*evidence = before
 			}
@@ -260,25 +224,14 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 			evidence.State.RecordID = record.ID
 			evidence.State.RecordVersion = record.Version
 			evidence.State.CommandReplayed = record.Replayed
+			if command.Operation == data.CreateAndStart && err == nil {
+				evidence.State.WorkflowID = command.WorkflowID
+				evidence.State.WorkflowInstanceID = record.WorkflowInstanceID
+			}
 			if err == nil && !record.Replayed {
-				id, e := events.NewID()
+				eventType := map[string]string{"create": "record.created", data.CreateAndStart: "record.created", "update": "record.updated", "patch": "record.updated", "delete": "record.deleted"}[command.Operation]
+				intent, e := a.appendRecordEvent(ctx, q, access, scope, entity, record, eventType, evidence)
 				if e != nil {
-					return reply{}, e
-				}
-				eventType := map[string]string{"create": "record.created", "update": "record.updated", "patch": "record.updated", "delete": "record.deleted"}[command.Operation]
-				entry := *evidence
-				entry.Action = eventType
-				entry.Resource = "record"
-				entry.Allow = true
-				writer := a.Events
-				if writer == nil {
-					writer = events.Postgres{}
-				}
-				intent := events.Intent{ID: id, TenantID: access.TenantID(), AppID: app, IRHash: program.Hash(), EntityID: entity, RecordID: record.ID, Type: eventType, MetadataRevision: revision, RecordVersion: record.Version, RequestID: entry.RequestID}
-				if scope.DatasetID() != "" {
-					intent.DataRevision, intent.DataHash = scope.DataRevision(), scope.DataHash()
-				}
-				if e = events.Append(ctx, q, a.Audit, writer, entry, intent); e != nil {
 					return reply{}, e
 				}
 				if e = a.workflowTriggers(ctx, q, u, access, scope, intent); e != nil {
@@ -324,4 +277,92 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 	default:
 		return reply{}, err
 	}
+}
+
+func (a API) recordGuard(u identity.User, access tenant.Access, app string, evidence *audit.Entry, appendCheck func(audit.Entry) error) data.Guard {
+	return func(ctx context.Context, action string, resource data.Resource) error {
+		decision := enforce(a.Policy.Decide(ctx, policy.Subject{User: u, Access: access}, action, policy.Resource{TenantID: access.TenantID(), Type: strings.Split(action, ".")[1], OwnerID: resource.OwnerID, AppID: app, EntityID: resource.EntityID, FieldID: resource.FieldID, RecordID: resource.RecordID}, policy.Context{RequestID: evidence.RequestID, TraceID: evidence.TraceID}))
+		event := *evidence
+		event.Action = action
+		event.Resource = strings.Split(action, ".")[1]
+		event.DecisionID = decision.ID
+		event.PolicyVersion = decision.Version
+		event.Allow = decision.Allow
+		event.State.EntityID = resource.EntityID
+		event.State.FieldID = resource.FieldID
+		event.State.RecordID = resource.RecordID
+		if !decision.Allow {
+			// Retain the actual denied field/row decision for the fresh denial
+			// audit after the failed command's transaction rolls back.
+			*evidence = event
+		}
+		if err := appendCheck(event); err != nil {
+			return err
+		}
+		if !decision.Allow {
+			return data.ErrDenied
+		}
+		return nil
+	}
+}
+
+func (a API) recordScopes(ctx context.Context, q postgres.Executor, u identity.User, access tenant.Access, app string, evidence *audit.Entry, appendCheck func(audit.Entry) error) (data.ScopeResolver, error) {
+	teams, err := (tenant.Store{}).Teams(ctx, q, access)
+	if err != nil {
+		return nil, err
+	}
+	scopes := map[string]policy.DataScope{}
+	resolve := func(ctx context.Context, action string, resource data.Resource) (policy.DataScope, error) {
+		engine, ok := a.Policy.(policy.ScopeEngine)
+		if !ok {
+			return policy.DataScope{}, policy.ErrScope
+		}
+		key := action + ":" + resource.EntityID + ":" + resource.FieldID
+		if scope, ok := scopes[key]; ok {
+			return scope, nil
+		}
+		typ := "entity"
+		if resource.FieldID != "" {
+			typ = "field"
+		}
+		scope, e := engine.DataScope(ctx, policy.Subject{User: u, Access: access}, action, policy.Resource{TenantID: access.TenantID(), Type: typ, AppID: app, EntityID: resource.EntityID, FieldID: resource.FieldID}, policy.ScopeContext{Teams: teams, RequestID: evidence.RequestID, TraceID: evidence.TraceID})
+		entry := *evidence
+		entry.Action = strings.Replace(action, "data.", "data.scope.", 1)
+		entry.Resource = typ
+		entry.Allow = e == nil
+		entry.State.EntityID = resource.EntityID
+		entry.State.FieldID = resource.FieldID
+		raw, _ := json.Marshal(scope)
+		hash := sha256.Sum256(raw)
+		entry.State.ScopeHash = hex.EncodeToString(hash[:])
+		if er := appendCheck(entry); er != nil {
+			return policy.DataScope{}, er
+		}
+		if e != nil {
+			return policy.DataScope{}, e
+		}
+		scopes[key] = scope
+		return scope, nil
+	}
+	return resolve, nil
+}
+
+func (a API) appendRecordEvent(ctx context.Context, q postgres.Executor, access tenant.Access, scope data.Scope, entity string, record data.Record, eventType string, evidence *audit.Entry) (events.Intent, error) {
+	id, e := events.NewID()
+	if e != nil {
+		return events.Intent{}, e
+	}
+	entry := *evidence
+	entry.Action = eventType
+	entry.Resource = "record"
+	entry.Allow = true
+	writer := a.Events
+	if writer == nil {
+		writer = events.Postgres{}
+	}
+	intent := events.Intent{ID: id, TenantID: access.TenantID(), AppID: scope.AppID(), IRHash: scope.Hash(), EntityID: entity, RecordID: record.ID, Type: eventType, MetadataRevision: scope.Revision(), RecordVersion: record.Version, RequestID: entry.RequestID}
+	if scope.DatasetID() != "" {
+		intent.DataRevision, intent.DataHash = scope.DataRevision(), scope.DataHash()
+	}
+	return intent, events.Append(ctx, q, a.Audit, writer, entry, intent)
 }

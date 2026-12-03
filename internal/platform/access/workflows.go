@@ -293,15 +293,11 @@ func (a API) previewWorkflow(ctx context.Context, q postgres.Executor, r *http.R
 	}
 	evidence.State.WorkflowID = id
 	if r.PathValue("instance") == "" {
-		if executable, e := p.Workflow(id); e != nil || executable.Plan().Trigger != "manual" {
+		if executable, e := p.Workflow(id); e != nil || !executable.Plan().CanStart("manual") {
 			return denied(422, "workflow_unavailable", "A compiled Workflow V2 definition is required"), nil
 		}
 	}
-	lifecycle := a.WorkflowEvents
-	if lifecycle == nil {
-		lifecycle = events.Postgres{}
-	}
-	store := WorkflowStore(a.Policy, a.Audit, lifecycle, func(context.Context, postgres.Executor, tenant.Access) (identity.User, error) { return u, nil })
+	store := a.requestWorkflowStore(u)
 	var x workflow.Instance
 	var err error
 	instance := r.PathValue("instance")
@@ -326,6 +322,20 @@ func (a API) previewWorkflow(ctx context.Context, q postgres.Executor, r *http.R
 			}
 			x, err = store.Signal(ctx, q, access, instance, body)
 		}
+	}
+	return workflowResponse(x, err)
+}
+
+func workflowResponse(x workflow.Instance, err error) (reply, error) {
+	var outcome *workflow.OutcomeFailure
+	if errors.As(err, &outcome) {
+		status := http.StatusUnprocessableEntity
+		if errors.Is(outcome, workflow.ErrDenied) {
+			status = http.StatusForbidden
+		} else if errors.Is(outcome, workflow.ErrConflict) {
+			status = http.StatusConflict
+		}
+		return reply{}, &requestRejection{response: denied(status, "workflow_outcome_failed", "The approval outcome could not update the record"), evidence: &outcome.Evidence}
 	}
 	switch {
 	case err == nil:

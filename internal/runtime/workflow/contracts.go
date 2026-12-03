@@ -159,8 +159,9 @@ type Durability interface {
 	Signal(context.Context, postgres.Executor, tenant.Access, string, Signal) (Instance, error)
 }
 type Store struct {
-	Restore   RestoreRelease
-	Authorize Authorizer
+	WriteOutcome WriteOutcome
+	Restore      RestoreRelease
+	Authorize    Authorizer
 	// AuthorizeActions is an optimization: nil falls back to sequential Authorize.
 	AuthorizeActions MultiAuthorizer
 	Approver         ApprovalAuthority

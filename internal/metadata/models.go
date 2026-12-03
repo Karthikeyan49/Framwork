@@ -140,14 +140,26 @@ type Transition struct {
 	Condition *Expression `json:"condition,omitempty"`
 }
 type WorkflowState struct {
-	ID                string       `json:"id"`
-	Type              string       `json:"type"`
-	Transitions       []Transition `json:"transitions"`
-	Activity          *Activity    `json:"activity,omitempty"`
-	ApprovalRoles     []string     `json:"approval_roles,omitempty"`
-	TimerMS           int          `json:"timer_ms,omitempty"`
-	ApprovalTimeoutMS int          `json:"approval_timeout_ms,omitempty"`
+	ID                string                     `json:"id"`
+	Type              string                     `json:"type"`
+	Transitions       []Transition               `json:"transitions"`
+	Activity          *Activity                  `json:"activity,omitempty"`
+	ApprovalRoles     []string                   `json:"approval_roles,omitempty"`
+	TimerMS           int                        `json:"timer_ms,omitempty"`
+	ApprovalTimeoutMS int                        `json:"approval_timeout_ms,omitempty"`
+	Outcomes          map[string]ApprovalOutcome `json:"outcomes,omitempty"`
 }
+
+// ApprovalOutcome assigns typed values to fields of the workflow's own record.
+type ApprovalOutcome struct {
+	Set map[string]OutcomeValue `json:"set"`
+}
+
+type OutcomeValue struct {
+	Source string          `json:"source"`
+	Value  json.RawMessage `json:"value,omitempty"`
+}
+
 type Workflow struct {
 	DSLVersion   string          `json:"dsl_version,omitempty"`
 	Version      string          `json:"version,omitempty"`
@@ -156,6 +168,7 @@ type Workflow struct {
 	Trigger      string          `json:"trigger"`
 	InitialState string          `json:"initial_state"`
 	States       []WorkflowState `json:"states"`
+	StartOn      string          `json:"start_on,omitempty"`
 }
 
 // ValueSchema is a bounded local JSON Schema subset for future tool payloads.

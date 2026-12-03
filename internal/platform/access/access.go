@@ -420,6 +420,8 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			if rejected.response.code == tenant.WriteDeniedCode {
 				rejectedEvidence.Action = tenant.WriteDeniedCode
+			} else if rejected.response.code == "workflow_outcome_failed" {
+				rejectedEvidence.Action = "workflows.outcome_failed"
 			} else if rejectedEvidence.Resource == "workflow" {
 				rejectedEvidence.Action = "workflows.rejected"
 			} else {

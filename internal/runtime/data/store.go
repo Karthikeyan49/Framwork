@@ -141,10 +141,13 @@ func lockDataset(ctx context.Context, q postgres.Executor, s Scope, a tenant.Acc
 	return err
 }
 func (Store) Command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, g Guard, resolve ...ScopeResolver) (Record, error) {
+	if c.WorkflowID != "" || c.Operation == CreateAndStart {
+		return Record{}, ErrInvalid
+	}
 	if c.Key == "" {
 		return command(ctx, q, s, a, entity, c, g, resolve...)
 	}
-	return receiptedCommand(ctx, q, s, a, entity, c, g, resolve...)
+	return receiptedCommand(ctx, q, s, a, entity, c, nil, g, resolve...)
 }
 func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, g Guard, resolve ...ScopeResolver) (Record, error) {
 	if c.Operation == "patch" {
