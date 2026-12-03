@@ -85,7 +85,13 @@ func (Store) Calendar(ctx context.Context, q postgres.Executor, a tenant.Access,
 	}
 	var out Calendar
 	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT version,definition,created_at FROM runtime.erp_calendars WHERE tenant_id=$1 AND calendar_id=$2 AND ($3::bigint=0 OR version=$3::bigint) ORDER BY version DESC LIMIT 1`, a.TenantID(), id, revision).Scan(&out.Revision, &raw, &out.CreatedAt)
+	query := `SELECT version,definition,created_at FROM runtime.erp_calendars WHERE tenant_id=$1 AND calendar_id=$2`
+	args := []any{a.TenantID(), id}
+	if revision > 0 {
+		query += ` AND version=$3`
+		args = append(args, revision)
+	}
+	err := q.QueryRowContext(ctx, query+` ORDER BY version DESC LIMIT 1`, args...).Scan(&out.Revision, &raw, &out.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Calendar{}, ErrNotFound
 	}

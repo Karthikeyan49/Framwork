@@ -15,10 +15,15 @@ import (
 )
 
 func Open(raw string) (*sql.DB, error) {
+	return open(raw, nil)
+}
+
+func open(raw string, tracer pgx.QueryTracer) (*sql.DB, error) {
 	c, err := pgx.ParseConfig(raw)
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL configuration")
 	}
+	c.Tracer = tracer
 	db := stdlib.OpenDB(*c)
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(5)
