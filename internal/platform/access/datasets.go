@@ -22,7 +22,7 @@ import (
 )
 
 var datasetManagementPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/datasets(/[0-9a-f-]{36}/(verify|bindings))?$`)
-var datasetDataPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/datasets/[0-9a-f-]{36}/bindings/[0-9]+/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(query|commands)$`)
+var datasetDataPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/preview/app\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/datasets/[0-9a-f-]{36}/bindings/[0-9]+/entities/entity\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/(query|commands|imports)$`)
 
 type datasetWitness struct {
 	Revision int64           `json:"metadata_revision"`

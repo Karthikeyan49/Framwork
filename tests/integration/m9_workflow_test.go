@@ -51,6 +51,11 @@ func m9Setup(t *testing.T, change func(*metadata.Workflow)) *m9Fixture {
 }
 func m9SetupDocument(t *testing.T, change func(*metadata.Document)) *m9Fixture {
 	t.Helper()
+	return m9SetupDocumentBeforeSeed(t, change, nil)
+}
+
+func m9SetupDocumentBeforeSeed(t *testing.T, change func(*metadata.Document), beforeSeed func(http.Handler, string, string)) *m9Fixture {
+	t.Helper()
 	m8Database(t)
 	f := newIAM(t)
 	raw, e := os.ReadFile("../../contracts/examples/workflow-draft-v1.2.json")
@@ -73,7 +78,11 @@ func m9SetupDocument(t *testing.T, change func(*metadata.Document)) *m9Fixture {
 	if r := m3Call(h, "POST", "/v1/tenants/"+f.tenantA+"/metadata/"+doc.AppID+"/versions", token, 0, raw); r.Code != 201 {
 		t.Fatal("schema1.2 registry", r.Code, r.Body.String())
 	}
-	rec := m5Create(t, h, root+"/entities/entity.contact", token, "Workflow snapshot")
+	entity := root + "/entities/entity.contact"
+	if beforeSeed != nil {
+		beforeSeed(h, entity, token)
+	}
+	rec := m5Create(t, h, entity, token, "Workflow snapshot")
 	dispatcher, db := m8Roles(t)
 	store := access.WorkerWorkflowStore(policy.Native{}, audit.Postgres{}, events.Postgres{}, func(ctx context.Context, q postgres.Executor, a tenant.Access) (identity.User, error) {
 		var job string
@@ -108,7 +117,7 @@ func m9SetupDocument(t *testing.T, change func(*metadata.Document)) *m9Fixture {
 		}
 		return workflow.Noop(ctx, q, a, r)
 	}
-	return &m9Fixture{f: f, handler: h, worker: m9TestWorker{Worker: workflow.Worker{DB: db, Store: store}, dispatcher: dispatcher}, db: db, token: token, approver: f.token(t, f.bobSubject, nil), base: root + "/workflows/workflow.contact.review", entity: root + "/entities/entity.contact", record: rec, app: doc.AppID, raw: raw}
+	return &m9Fixture{f: f, handler: h, worker: m9TestWorker{Worker: workflow.Worker{DB: db, Store: store}, dispatcher: dispatcher}, db: db, token: token, approver: f.token(t, f.bobSubject, nil), base: root + "/workflows/workflow.contact.review", entity: entity, record: rec, app: doc.AppID, raw: raw}
 }
 
 // Fixture composition explicitly runs the separate dispatcher. Production Worker
