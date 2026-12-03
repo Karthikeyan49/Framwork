@@ -17,9 +17,10 @@ import (
 // requirements.decide, acceptance.author and candidates.build; M13 (v10) adds
 // releases.read (all roles) and owner/admin releases.approve (approve and
 // reject), releases.activate and releases.rollback; M14 (v11) adds ai.read (all
-// roles) and owner/admin ai.propose and ai.apply (ADR104 A6).
+// roles) and owner/admin ai.propose and ai.apply (ADR104 A6); M17 (v12) adds
+// owner/admin bundles.export, bundles.import and records.export (ADR077).
 // Retained evidence keeps its original version.
-const Version = "m14-native-v11"
+const Version = "m17-native-v12"
 
 type Resource struct{ TenantID, Type, OwnerID, AppID, EntityID, FieldID, RecordID, RuleID, WorkflowID string }
 type Subject struct {
@@ -85,6 +86,18 @@ func permits(actor, tenantID string, roles []string, action string, resource Res
 			// administrators by default; custom roles may be granted these
 			// explicitly (never viewer). The database ports re-check membership,
 			// separation of duties and quorum (ADR103).
+			if resource.Type == "preview" && resource.AppID != "" && (role == "owner" || role == "admin") {
+				return true
+			}
+		case "bundles.export", "bundles.import":
+			// M17: application bundles carry the whole definition (export) or append a draft
+			// (import, which also needs metadata.write); tenant administrators by default.
+			if resource.Type == "metadata" && resource.AppID != "" && (role == "owner" || role == "admin") {
+				return true
+			}
+		case "records.export":
+			// M17: bulk record export stays with administrators; every record still passes the
+			// data.* read decisions, DataScope and field policy of the query path.
 			if resource.Type == "preview" && resource.AppID != "" && (role == "owner" || role == "admin") {
 				return true
 			}

@@ -114,6 +114,7 @@ func (a API) Register(mux *http.ServeMux) {
 			mux.HandleFunc(pattern, a.serve)
 		}
 		a.registerAI(mux)
+		a.registerRecordExport(mux)
 		for _, op := range []string{"advance", "activate", "abort", "reverify"} {
 			mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/evolutions/{evolution}/"+op, a.serve)
 		}
@@ -173,6 +174,7 @@ func (a API) Register(mux *http.ServeMux) {
 		mux.HandleFunc("GET /v1/tenants/{tenant}/metadata/{app}/versions/{revision}", a.serve)
 		mux.HandleFunc("POST /v1/tenants/{tenant}/metadata/{app}/versions", a.serve)
 		mux.HandleFunc("GET /v1/tenants/{tenant}/metadata/{app}/versions/{revision}/compile", a.serve)
+		a.registerPortability(mux)
 	}
 }
 
@@ -193,6 +195,11 @@ type reply struct {
 
 	// retryAfter, when positive, is sent as a Retry-After header in whole seconds.
 	retryAfter time.Duration
+
+	// raw, with contentType, is sent verbatim instead of a JSON body (the Markdown dictionary and
+	// the JSON Lines record export of ADR077).
+	raw         []byte
+	contentType string
 }
 
 // extendWriteDeadline moves the write deadline of the request's connection to d from
@@ -472,6 +479,12 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 		httpserver.Error(w, r, response.status, response.code, response.message)
 		return
 	}
+	if response.contentType != "" {
+		w.Header().Set("Content-Type", response.contentType)
+		w.WriteHeader(response.status)
+		_, _ = w.Write(response.raw)
+		return
+	}
 	httpserver.JSON(w, response.status, response.body)
 }
 
@@ -600,6 +613,9 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		if r.Method == http.MethodPost {
 			action = "metadata.write"
 		}
+		if portabilityAction, ok := portabilityActions[r.Pattern]; ok {
+			action = portabilityAction
+		}
 	}
 	if strings.Contains(r.URL.Path, "/preview/") {
 		action = "preview.read"
@@ -633,6 +649,9 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		}
 		if aiAction, ok := aiPatterns[r.Pattern]; ok {
 			action = aiAction
+		}
+		if recordExportPatterns[r.Pattern] {
+			action = "records.export"
 		}
 	}
 	// Exact registered patterns only (as for teams below): a path suffix would capture
@@ -725,7 +744,13 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		return result, evidence, err
 	}
 	if resource == "metadata" {
-		result, err := a.metadata(ctx, tx, r, access, &evidence)
+		var result reply
+		var err error
+		if _, ok := portabilityActions[r.Pattern]; ok {
+			result, err = a.portability(ctx, tx, r, u, access, &evidence)
+		} else {
+			result, err = a.metadata(ctx, tx, r, access, &evidence)
+		}
 		if result.status >= 400 {
 			evidence.Action += ".rejected"
 			evidence.Allow = false

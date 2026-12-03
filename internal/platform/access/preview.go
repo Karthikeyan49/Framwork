@@ -161,6 +161,13 @@ func (a API) executePreview(ctx context.Context, q postgres.Executor, r *http.Re
 		evidence.State.FieldID = r.PathValue("index")
 		return indexRequest(ctx, q, r, scope, access, guard)
 	}
+	if recordExportPatterns[r.Pattern] {
+		resolve, err := a.recordScopes(ctx, q, u, access, app, evidence, appendCheck)
+		if err != nil {
+			return reply{}, err
+		}
+		return a.exportRecords(ctx, q, r, access, evidence, scope, guard, resolve)
+	}
 	if r.Method == http.MethodGet && r.PathValue("record") == "" && r.PathValue("index") == "" {
 		// Capability hints improve UX; each command/query still enforces live policy.
 		canWrite := enforce(a.Policy.Decide(ctx, policy.Subject{User: u, Access: access}, "preview.write", policy.Resource{TenantID: access.TenantID(), Type: "preview", AppID: app}, policy.Context{})).Allow

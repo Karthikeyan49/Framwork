@@ -105,6 +105,10 @@ type State struct {
 	// refused build was judged by. Never free text, never an actor id.
 	RefusalCode    string `json:"refusal_code,omitempty"`
 	AssessmentHash string `json:"assessment_hash,omitempty"`
+
+	// Record export evidence (ADR077 section 5): the number of records one export page returned.
+	// Record ids and values are never audit fields.
+	ExportedRecords int64 `json:"exported_records,omitempty"`
 }
 type Entry struct {
 	ActorID, TenantID, Action, Resource, DecisionID, PolicyVersion, RequestID, TraceID string
@@ -167,6 +171,9 @@ func encodeEntry(e Entry) ([]any, error) {
 	}
 	if !validAIEvidence(e.State) {
 		return nil, errors.New("invalid AI evidence")
+	}
+	if e.State.ExportedRecords < 0 || e.State.ExportedRecords > 100 {
+		return nil, errors.New("invalid export evidence")
 	}
 	if len(e.State.CommandKey) > 36 {
 		return nil, errors.New("invalid command evidence")
