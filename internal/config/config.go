@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/identity"
+	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/traffic"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,7 @@ var brokerUserPattern = regexp.MustCompile(`^event_[a-z][a-z0-9_]{0,62}$`)
 type Config struct {
 	Environment           string
 	HTTPAddr              string
+	HTTPServerTLS         httpserver.TLSOptions
 	APIConcurrency        int
 	APIRequestLimits      traffic.Limits
 	DatabaseURL           string
@@ -60,6 +62,12 @@ const AIShutdownTimeout = 80 * time.Second
 
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{Environment: value(getenv, "APP_ENV", "development"), HTTPAddr: value(getenv, "HTTP_ADDR", "127.0.0.1:8080"), DatabaseURL: getenv("DATABASE_URL"), WorkerDatabaseURL: getenv("WORKER_DATABASE_URL"), RedisURL: getenv("REDIS_URL"), OTelEndpoint: getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), DependencyTimeout: 2 * time.Second, ShutdownTimeout: 10 * time.Second}
+	c.HTTPServerTLS = httpserver.TLSOptions{
+		CertFile:     getenv("HTTP_TLS_CERT_FILE"),
+		KeyFile:      getenv("HTTP_TLS_KEY_FILE"),
+		ClientCAFile: getenv("HTTP_TLS_CLIENT_CA_FILE"),
+		MinVersion:   getenv("HTTP_TLS_MIN_VERSION"),
+	}
 	var concurrencyErr error
 	c.APIConcurrency, concurrencyErr = strconv.Atoi(value(getenv, "API_DB_CONCURRENCY", "4"))
 	if concurrencyErr != nil || c.APIConcurrency < 1 || c.APIConcurrency > 10 {

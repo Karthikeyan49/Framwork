@@ -73,6 +73,83 @@ login quotas (20 starts/remote/minute, 120 globally/minute) do not certify a
 production abuse envelope. Do not trust arbitrary forwarded-IP headers to bypass
 those quotas. Set any trusted gateway/network limits explicitly and test them.
 
+## Native listener TLS
+
+The API defaults to HTTP on `HTTP_ADDR`. Set `HTTP_TLS_CERT_FILE` and
+`HTTP_TLS_KEY_FILE` together to serve HTTPS on that address, including `/healthz`
+and `/readyz`. The API flags `-tls-cert`, `-tls-key`, `-client-ca` and
+`-tls-min-version` override their corresponding environment settings.
+`HTTP_TLS_MIN_VERSION` defaults to `1.3`. Set it to `1.2` only for clients that
+need TLS 1.2. Both versions support HTTP/2 and HTTP/1.1. The TLS listener refuses
+plaintext requests before routing. Configure clients and probes with an `https://`
+URL and trusted roots before switching traffic. The local Vite proxy and smoke
+script use the default HTTP mode.
+
+`HTTP_TLS_CLIENT_CA_FILE` enables mutual TLS for every connection, including
+probes. Use a dedicated client CA for the intended calling services. Configure
+clients with their own certificate chain and private key, issued for client
+authentication. Protected application routes still require bearer authentication
+and live authorization. `cmd/operator-api` always requires TLS 1.3, its own
+server pair and a dedicated operator client CA. Its existing `-tls-cert`,
+`-tls-key` and `-client-ca` flags override `OPERATOR_TLS_CERT_FILE`,
+`OPERATOR_TLS_KEY_FILE` and `OPERATOR_TLS_CLIENT_CA_FILE`. Keep operator keys and
+database credentials in the operator environment. Workers and dispatchers have
+no inbound HTTP port. Metrics use outbound OTLP with its existing configuration.
+
+### Generate and deploy
+
+Use the deployment PKI to sign a server authentication certificate with a SAN
+matching the actual DNS name or IP that clients dial. For example, generate a
+key and CSR in a protected operator directory on Unix:
+
+```sh
+umask 077
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out server-key.pem
+openssl req -new -key server-key.pem -out server.csr \
+  -subj '/CN=framework-api' -addext 'subjectAltName=DNS:framework-api'
+```
+
+Confirm that the issued leaf contains the SAN and server authentication usage.
+Serve a PEM chain ordered leaf first, then intermediate certificates, and supply
+the matching unencrypted PEM key from the deployment's secret mount. Each file
+is limited to 1 MiB. On Unix, the key must be readable by the service account
+with owner-only permissions, such as `0600` or `0400`. The process checks the
+file reached through any mount symlink. On Windows, restrict NTFS ACLs on the
+key file and its directory to the service identity and authorized administrators.
+Windows skips the Unix mode check. Protect directory write access and certificate
+and CA bundle integrity on both platforms.
+
+### Rotate, reload and recover
+
+1. Deploy renewed keys and chains before expiry. If the issuing server CA changes,
+   distribute overlapping trusted roots to clients first. Verify the staged
+   chain's hostname, dates and key match. Keep the previous valid pair in
+   protected storage during cutover.
+2. Stage complete files with final permissions and atomically replace the
+   configured paths on the same filesystem. A secret volume can switch both
+   paths together. If paths are replaced separately, an intermediate mismatched
+   pair is rejected and the last good pair remains active.
+3. Both listeners check the files every five seconds, including on Windows.
+   After `TLS certificate files validated`, verify that a new connection gets
+   the expected leaf and that the health probe succeeds with verified trust.
+   A probe with mutual TLS also needs its `--cert` and `--key` flags. For example:
+
+   ```sh
+   curl --fail --cacert server-ca.pem https://framework-api:8080/healthz
+   ```
+
+   An existing connection keeps its negotiated TLS state. The expiry warning
+   includes the leaf's `not_after` timestamp when at most 14 days remain.
+4. If reload fails, correct the files or restore the previous still-valid pair
+   at the configured paths. New handshakes fail once the last good leaf expires.
+   Startup always requires a valid pair on disk. Changes to the client CA bundle,
+   TLS minimum or configured paths take a restart. Use overlapping client CA
+   trust and drain existing connections when removing client trust.
+
+To return the API to proxy-terminated TLS, restore the trusted proxy and private
+backend network, then coordinate the upstream scheme change and API restart with
+all four API TLS settings unset. The operator listener always requires mutual TLS.
+
 ## Reproducible local preparation
 
 From the existing checkout, with Node24, the pinned Go toolchain and Docker:

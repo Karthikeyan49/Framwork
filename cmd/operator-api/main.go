@@ -3,14 +3,11 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,17 +21,18 @@ import (
 
 func run(ctx context.Context) error {
 	addr := flag.String("listen", "127.0.0.1:8091", "Operator listener address")
-	cert := flag.String("tls-cert", "", "Server certificate PEM file")
-	key := flag.String("tls-key", "", "Server private key PEM file")
-	clientCA := flag.String("client-ca", "", "Dedicated operator client CA PEM file")
+	cert := flag.String("tls-cert", "", "Server certificate PEM file (OPERATOR_TLS_CERT_FILE)")
+	key := flag.String("tls-key", "", "Server private key PEM file (OPERATOR_TLS_KEY_FILE)")
+	clientCA := flag.String("client-ca", "", "Dedicated operator client CA PEM file (OPERATOR_TLS_CLIENT_CA_FILE)")
+	*cert, *key, *clientCA = os.Getenv("OPERATOR_TLS_CERT_FILE"), os.Getenv("OPERATOR_TLS_KEY_FILE"), os.Getenv("OPERATOR_TLS_CLIENT_CA_FILE")
 	flag.Parse()
 	if flag.NArg() != 0 || *cert == "" || *key == "" || *clientCA == "" {
 		return errors.New("explicit TLS certificate, key and operator CA files are required; see -help")
 	}
-	pem, err := os.ReadFile(*clientCA)
-	pool := x509.NewCertPool()
-	if err != nil || !pool.AppendCertsFromPEM(pem) {
-		return errors.New("operator client CA is unavailable")
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	serverTLS, err := httpserver.LoadTLS(httpserver.TLSOptions{CertFile: *cert, KeyFile: *key, ClientCAFile: *clientCA, MinVersion: "1.3"}, logger)
+	if err != nil {
+		return err
 	}
 	raw, err := config.MigrationURL(os.Getenv)
 	if err != nil {
@@ -54,14 +52,13 @@ func run(ctx context.Context) error {
 		return errors.New("operator database role or entitlement migration unavailable")
 	}
 	api := access.OperatorAPI{DB: db}
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	server := &http.Server{
 		Addr: *addr, Handler: httpserver.Handler(httpserver.Options{Logger: logger, Register: api.Register, AllowPUT: api.AcceptsPUT}),
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool},
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second,
-		// TLS handshake/HTTP parser failures may include peer data. Route logs
-		// are emitted by the common sanitized HTTP middleware instead.
-		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return errors.New("operator HTTPS listener unavailable")
 	}
 	stopped := make(chan struct{})
 	defer close(stopped)
@@ -74,7 +71,7 @@ func run(ctx context.Context) error {
 		case <-stopped:
 		}
 	}()
-	if err := server.ListenAndServeTLS(*cert, *key); !errors.Is(err, http.ErrServerClosed) {
+	if err := serverTLS.Serve(server, listener); !errors.Is(err, http.ErrServerClosed) {
 		return errors.New("operator HTTPS listener unavailable")
 	}
 	return nil

@@ -50,6 +50,17 @@ test('database concurrency reaches only the API process',()=>{
  }
 })
 
+test('TLS settings reach only the intended API listener',()=>{
+ const apiKeys=['HTTP_TLS_CERT_FILE','HTTP_TLS_KEY_FILE','HTTP_TLS_CLIENT_CA_FILE','HTTP_TLS_MIN_VERSION']
+ const operatorKeys=['OPERATOR_TLS_CERT_FILE','OPERATOR_TLS_KEY_FILE','OPERATOR_TLS_CLIENT_CA_FILE']
+ const configured={...source,...Object.fromEntries([...apiKeys,...operatorKeys].map(key=>[key,'configured']))}
+ for(const kind of ['api','worker','dispatcher','web']){
+  const env=runtimeEnv(configured,kind)
+  for(const key of apiKeys)assert.equal(env[key],kind==='api'?'configured':undefined)
+  for(const key of operatorKeys)assert.equal(env[key],undefined)
+ }
+})
+
 test('API request admission tuning reaches only the API process',()=>{
  const configured={...source,API_REQUESTS_PER_SECOND:'300',API_REQUEST_BURST:'600',API_GLOBAL_REQUESTS_PER_SECOND:'1000',API_GLOBAL_REQUEST_BURST:'2000'}
  for(const key of ['API_REQUESTS_PER_SECOND','API_REQUEST_BURST','API_GLOBAL_REQUESTS_PER_SECOND','API_GLOBAL_REQUEST_BURST']){
