@@ -108,7 +108,7 @@ func TestSecurityPromptSecretPatterns(t *testing.T) {
 		{"DSN", "postgres://test:%s@db.example.invalid/local", alnum("security-dsn", 24)},
 		{"bearer", "Authorization: Bearer %s", "eyJ" + alnum("security-jwt", 24) + "." + alnum("security-claims", 24) + "." + alnum("security-signature", 24)},
 		{"api key", "%s", "sk-" + alnum("security-key", 24)},
-		{"PEM", "-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----", alnum("security-pem", 32)},  // secretscan:allow (generated fake; tests redaction)
+		{"PEM", "-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----", alnum("security-pem", 32)}, // secretscan:allow (generated fake; tests redaction)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, Options{})
