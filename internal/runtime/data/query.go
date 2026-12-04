@@ -445,6 +445,12 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 	}
 	fp := fingerprint(s, a, entity, query)
 	span.SetAttributes(attribute.String("query_fingerprint", fp))
+	// A cursor after a non-null value admits three disjoint ranges: the same
+	// value with a later ID, values past it, and every NULL (sorted last). As
+	// one OR none of them bounds an ordered index scan, so the scalar page stage
+	// below runs each range as its own branch.
+	var cursorClause string
+	var cursorRanges []string
 	if query.After != "" {
 		if len(query.After) > base64.RawURLEncoding.EncodedLen(maxCursorBytes) {
 			return Page{}, ErrInvalid
@@ -483,7 +489,13 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 			if desc {
 				op = "<"
 			}
-			where += " AND (" + sortExpr + op + val + " OR (" + sortExpr + "=" + val + " AND " + cursorID + ">" + idArg + ") OR " + sortExpr + " IS NULL)"
+			cursorClause = " AND (" + sortExpr + op + val + " OR (" + sortExpr + "=" + val + " AND " + cursorID + ">" + idArg + ") OR " + sortExpr + " IS NULL)"
+			cursorRanges = []string{
+				" AND " + sortExpr + "=" + val + " AND " + cursorID + ">" + idArg,
+				" AND " + sortExpr + op + val,
+				" AND " + sortExpr + " IS NULL",
+			}
+			where += cursorClause
 		}
 	}
 	joinSQL := ""
@@ -667,7 +679,21 @@ func (st Store) Query(ctx context.Context, q postgres.Executor, s Scope, a tenan
 		if searchFrom != "" {
 			pageFrom, pageID = searchFrom, "sp.id"
 		}
-		statement = `WITH selected_page AS MATERIALIZED (SELECT ` + pageID + ` AS id,` + sortExpr + ` AS sort_value FROM ` + pageFrom + ` WHERE ` + pageWhere + ` ORDER BY ` + sortExpr + ` ` + order + ` NULLS LAST,` + pageID + ` ASC LIMIT ` + limit + `)
+		pageSQL := func(w string) string {
+			return `SELECT ` + pageID + ` AS id,` + sortExpr + ` AS sort_value FROM ` + pageFrom + ` WHERE ` + w + ` ORDER BY ` + sortExpr + ` ` + order + ` NULLS LAST,` + pageID + ` ASC LIMIT ` + limit
+		}
+		page := pageSQL(pageWhere)
+		if scalarFrom != "" && cursorClause != "" && strings.Count(pageWhere, cursorClause) == 1 {
+			// Scalar indexes order (value NULLS LAST, id ASC), so each range is one
+			// bounded index scan with every other predicate unchanged. Each branch
+			// is limited in the page order, so the merged first rows are the page.
+			branches := make([]string, len(cursorRanges))
+			for i, r := range cursorRanges {
+				branches[i] = `(` + pageSQL(strings.Replace(pageWhere, cursorClause, r, 1)) + `)`
+			}
+			page = `SELECT id,sort_value FROM (` + strings.Join(branches, ` UNION ALL `) + `) cursor_page ORDER BY sort_value ` + order + ` NULLS LAST,id ASC LIMIT ` + limit
+		}
+		statement = `WITH selected_page AS MATERIALIZED (` + page + `)
  SELECT r.id::text,r.row_version,r.created_by::text,r.created_at,r.updated_at,` + selectedData + `,r.owner_user_id::text,COALESCE(r.owner_team_id::text,''),` + joinedColumns + ` FROM selected_page p JOIN LATERAL (SELECT r.* FROM ` + st.recordsTable() + ` r WHERE r.tenant_id=$1 AND r.app_id=$2 AND r.metadata_revision=$3 AND r.ir_hash=$4 AND r.entity_id=$5 AND r.id=p.id OFFSET 0) r ON true` + joinSQL + ` ORDER BY p.sort_value ` + order + ` NULLS LAST,r.id ASC`
 	}
 	rows, err := q.QueryContext(ctx, statement, b.args...)

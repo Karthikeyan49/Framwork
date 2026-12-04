@@ -313,6 +313,11 @@ func runM9RScalarIndexPerformanceFloor(t *testing.T, mode string) {
 						return errors.New("requested scalar ordering index absent")
 					}
 					t.Logf("scalar_plan kind=%s offset=%d ordering_index=%s projection_visits=%.0f source_visits=%.0f", label, offset, indexName, projectionVisits, sourceVisits)
+					// A cursor page seeks its key: at most one page per cursor range
+					// (same value, past it, NULL), never the keys before the cursor.
+					if projectionVisits > 303 {
+						return errors.New("scalar cursor page scanned keys before the cursor")
+					}
 					return nil
 				}))
 				times := make(chan float64, 100)
