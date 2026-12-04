@@ -1,0 +1,74 @@
+name: Framework performance floors
+# Manual only: started from the Actions tab (Run workflow). The hosted runner is a
+# 4-core, 16 GiB VM shared by PostgreSQL, the API and the load client, so a pass is
+# evidence but not the ADR058 reference (4 CPUs for PostgreSQL alone). Thresholds
+# are the tests' own; nothing here changes them.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  performance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.19.0
+      - name: Runner size
+        run: |
+          echo "cpus=$(nproc) memory_kib=$(awk '/MemTotal/{print $2}' /proc/meminfo)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: make setup
+      - run: make infra-up
+      - name: Reference PostgreSQL profile
+        run: make reference-up migrate
+      - name: Membership floor
+        if: ${{ !cancelled() }}
+        run: make test-performance 2>&1 | tee -a perf.log
+      - name: Write floor
+        if: ${{ !cancelled() }}
+        run: make test-write-performance 2>&1 | tee -a perf.log
+      - name: Scalar index floor
+        if: ${{ !cancelled() }}
+        run: make test-scalar-performance 2>&1 | tee -a perf.log
+      - name: Choice index floor
+        if: ${{ !cancelled() }}
+        run: make test-choice-performance 2>&1 | tee -a perf.log
+      - name: Native index floor
+        if: ${{ !cancelled() }}
+        run: make test-native-performance 2>&1 | tee -a perf.log
+      - name: Search floor
+        if: ${{ !cancelled() }}
+        run: make test-search-performance 2>&1 | tee -a perf.log
+      - name: Unique floor
+        if: ${{ !cancelled() }}
+        run: make test-unique-performance 2>&1 | tee -a perf.log
+      - name: Aggregate floor
+        if: ${{ !cancelled() }}
+        run: make test-aggregate-performance 2>&1 | tee -a perf.log
+      - name: M18 query plans
+        if: ${{ !cancelled() }}
+        run: make test-m18-query-plans 2>&1 | tee -a perf.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -hE -- '^(--- |    --- )(PASS|FAIL)|^(ok|FAIL)[[:space:]]|_http10 |p95|exceeds|scalar_plan|unique_reference' perf.log 2>/dev/null \
+              | sed -E 's/^[[:space:]]+[a-z0-9_]+_test\.go:[0-9]+: //' | cut -c1-200 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clean up
+        if: always()
+        run: docker compose --env-file .env -f infra/compose/compose.yaml -f infra/compose/reference-performance.yaml down || true
