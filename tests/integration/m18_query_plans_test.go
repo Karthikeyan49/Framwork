@@ -76,6 +76,13 @@ func TestM18ColdJournalPlans(t *testing.T) {
 	token := f.token(t, f.aliceSubject, nil)
 	root := "/v1/tenants/" + f.tenantA + "/erp"
 	m16bSetup(t, h, root, token)
+	// Posted history larger than the list limit: a plan that reads all posted rows
+	// and sorts them (the posted_date partial index) visits more than 200 rows.
+	for range 450 {
+		var history erpdb.Journal
+		m16bJSON(t, m16aErp(h, "POST", root+"/accounting/journals", token, m16bJournal(uuid(t), "2026-10-01", true,
+			m16bL("1100", "debit", "1", "INR"), m16bL("4000", "credit", "1", "INR"))), &history)
+	}
 	var posted erpdb.Journal
 	m16bJSON(t, m16aErp(h, "POST", root+"/accounting/journals", token, m16bJournal(uuid(t), "2026-10-01", true,
 		m16bL("1100", "debit", "2", "INR"), m16bL("4000", "credit", "2", "INR"))), &posted)
@@ -113,7 +120,7 @@ func TestM18ColdJournalPlans(t *testing.T) {
 		count               int
 	}{
 		{"all", "", "erp_journals_recent", 200},
-		{"posted", "?status=posted", "erp_journals_status_recent", 1},
+		{"posted", "?status=posted", "erp_journals_status_recent", 200},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			trace.statement = ""
@@ -124,6 +131,11 @@ func TestM18ColdJournalPlans(t *testing.T) {
 			}
 			if spec.name == "posted" && out.Journals[0].JournalID != posted.JournalID {
 				t.Fatal("status filter excluded the intended historical journal")
+			}
+			for _, j := range out.Journals {
+				if spec.name == "posted" && j.Status != "posted" {
+					t.Fatal("status filter returned a draft journal")
+				}
 			}
 			scalarSQL(t, m16aWithAccess(t, f, f.aliceSubject, f.tenantA, sql.LevelRepeatableRead, func(ctx context.Context, q postgres.Executor, _ tenant.Access) error {
 				var raw []byte
