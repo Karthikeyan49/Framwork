@@ -64,15 +64,17 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 		return Page{}, err
 	}
 	where := `r.tenant_id=$1 AND r.app_id=$2 AND r.metadata_revision=$3 AND r.ir_hash=$4 AND r.entity_id=$5 AND (` + pred + `)`
+	filter := ""
 	if query.Filter != nil {
 		nodes = 0
-		filter, err := filterSQL(ctx, e, *query.Filter, &b, predicateGuard, 0, &nodes)
+		filter, err = filterSQL(ctx, e, *query.Filter, &b, predicateGuard, 0, &nodes)
 		if err != nil {
 			return Page{}, err
 		}
-		where += " AND (" + filter + ")"
 	}
-	source, err := aggregateSource(ctx, q, s, a, &b)
+	// ADR080: the authorized value filter is evaluated inside the physical
+	// boundary, so joins see only matching rows; DataScope stays outside.
+	source, err := aggregateSource(ctx, q, s, a, &b, filter)
 	if err != nil {
 		return Page{}, err
 	}
@@ -111,7 +113,7 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 	// This closed OLTP kernel avoids LLVM and unsuitable generic plans (ADR053).
 	// Change only the certified transaction, preserving successful composition
 	// and allowing WithRuntime rollback to reset SQL-aborted/cancelled paths.
-	var jit, planMode string
+	var jit, planMode, indexScan string
 	if err = q.QueryRowContext(ctx, `SELECT current_setting('jit'),current_setting('plan_cache_mode')`).Scan(&jit, &planMode); err != nil {
 		return Page{}, err
 	}
@@ -128,10 +130,30 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 		if errors.As(resultErr, &state) {
 			return
 		}
+		if indexScan != "" {
+			if _, err := q.ExecContext(ctx, `SELECT set_config('enable_indexscan',$1,true)`, indexScan); err != nil && resultErr == nil {
+				page, resultErr = Page{}, ErrUnavailable
+			}
+		}
 		if _, err := q.ExecContext(ctx, `SELECT set_config('jit',$1,true),set_config('plan_cache_mode',$2,true)`, jit, planMode); err != nil && resultErr == nil {
 			page, resultErr = Page{}, ErrUnavailable
 		}
 	}()
+	if filter != "" {
+		// ADR080: a value filter reads every in-namespace row's JSON. A plain
+		// index scan fetches those rows in random-UUID key order, about one heap
+		// page per row once physical order differs from key order (retained
+		// generations, data written over time). Bitmap, index-only and
+		// sequential access stay available; the setting is transaction-local.
+		var current string
+		if err = q.QueryRowContext(ctx, `SELECT current_setting('enable_indexscan')`).Scan(&current); err != nil {
+			return Page{}, err
+		}
+		indexScan = current
+		if _, err = q.ExecContext(ctx, `SELECT set_config('enable_indexscan','off',true)`); err != nil {
+			return Page{}, err
+		}
+	}
 	var count, invalid int64
 	var sum string
 	if err = q.QueryRowContext(ctx, statement, b.args...).Scan(&count, &invalid, &sum); err != nil {
@@ -156,10 +178,15 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 // Resolve the view branch in the SAME certified snapshot as the aggregate.
 // Scratch URIs can have adopted/evolved mappings too. A retained pin is a read
 // witness, not a requirement to match the latest generation or active binding.
-func aggregateSource(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, b *builder) (string, error) {
-	// Bound physical access independently of outer ACL/filter joins. There is no
-	// inner cap: all value-dependent predicates still precede LIMIT100001.
+func aggregateSource(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, b *builder, filter string) (string, error) {
+	// Bound physical access independently of outer ACL joins. There is no inner
+	// cap: all value-dependent predicates still precede LIMIT100001. ADR080: an
+	// already authorized value filter (record ID or custom_data only, alias r)
+	// joins the trusted namespace predicates inside the boundary.
 	physical := `(SELECT tenant_id,app_id,metadata_revision,ir_hash,entity_id,id,custom_data,row_version,owner_user_id,owner_team_id FROM runtime.records WHERE tenant_id=$1 AND app_id=$2 AND metadata_revision=$3 AND ir_hash=$4 AND entity_id=$5 OFFSET 0)`
+	if filter != "" {
+		physical = `(SELECT r.tenant_id,r.app_id,r.metadata_revision,r.ir_hash,r.entity_id,r.id,r.custom_data,r.row_version,r.owner_user_id,r.owner_team_id FROM runtime.records r WHERE r.tenant_id=$1 AND r.app_id=$2 AND r.metadata_revision=$3 AND r.ir_hash=$4 AND r.entity_id=$5 AND (` + filter + `) OFFSET 0)`
+	}
 	var dataset string
 	var generation int64
 	var canonical bool
