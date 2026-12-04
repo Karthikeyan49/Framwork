@@ -33,7 +33,7 @@ jobs:
           node-version: 24.19.0
       - name: Runner size
         run: |
-          echo "cpus=$(nproc) memory_kib=$(awk '/MemTotal/{print $2}' /proc/meminfo)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "cpus=$(nproc) memory_kib=$(awk '/MemTotal/{print $2}' /proc/meminfo)" | tee -a "$GITHUB_STEP_SUMMARY" perf.log
       - run: make setup
       - run: make infra-up
       - name: Reference PostgreSQL profile
@@ -67,13 +67,16 @@ jobs:
         run: make test-m18-query-plans 2>&1 | tee -a perf.log
       - name: Summary
         if: always()
+        # Job summaries and logs are shown only to signed-in users; annotations are
+        # public on a public repository, so the same lines are also posted as notices.
         run: |
-          {
-            echo '```'
-            grep -hE -- '^(--- |    --- )(PASS|FAIL)|^(ok|FAIL)[[:space:]]|_http10 |p95|exceeds|scalar_plan|unique_reference' perf.log 2>/dev/null \
-              | sed -E 's/^[[:space:]]+[a-z0-9_]+_test\.go:[0-9]+: //' | cut -c1-200 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          strip() { sed -E 's/^[[:space:]]+[a-z0-9_]+_test\.go:[0-9]+: //' | cut -c1-200; }
+          results=$(grep -hE -- '^cpus=|^(--- |    --- )(PASS|FAIL|SKIP)|^(ok|FAIL)[[:space:]]|_http10 |_sql10 |p95|exceeds|exceeded|scalar_plan|unique_reference' perf.log 2>/dev/null | strip || true)
+          failures=$(grep -hE -B8 -- '^[[:space:]]*--- FAIL' perf.log 2>/dev/null | strip || true)
+          printf '```\n%s\n```\n' "$results" >> "$GITHUB_STEP_SUMMARY"
+          esc() { local s="$1"; s="${s//'%'/'%25'}"; s="${s//$'\r'/'%0D'}"; s="${s//$'\n'/'%0A'}"; printf '%s' "$s"; }
+          echo "::notice title=Performance results::$(esc "$results")"
+          if [ -n "$failures" ]; then echo "::notice title=Performance failures::$(esc "$failures")"; fi
       - name: Clean up
         if: always()
         run: docker compose --env-file .env -f infra/compose/compose.yaml -f infra/compose/reference-performance.yaml down || true
