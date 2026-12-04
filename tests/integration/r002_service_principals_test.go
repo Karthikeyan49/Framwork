@@ -191,7 +191,8 @@ func TestR002PrincipalWritesWithinRoleAndAllowList(t *testing.T) {
 		t.Fatal("principal membership", w.Code, w.Body.String())
 	}
 	w = m3Call(e.h, "GET", "/v1/tenants/"+e.f.tenantA+"/members/"+e.f.alice, e.owner, 0, nil)
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &member) != nil || member.ServicePrincipal {
+	var person tenant.Member // fresh: service_principal is omitempty, so reusing member would keep its true
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &person) != nil || person.ServicePrincipal || !person.Active {
 		t.Fatal("person shown as non-human")
 	}
 	// Audit: the write is the principal's, with the creating person stamped.

@@ -62,7 +62,7 @@ func TestR018ApprovalCompositeConflictLeavesAuditedPendingDecision(t *testing.T)
 		t.Fatal("duplicate outcome changed record values or version")
 	}
 	m.counts(t, pending, 1)
-	m9rCommandCounts(t, m.f, m.app, 3, 1, 3)
+	m9rCommandCounts(t, m.f, m.app, 3, 2, 3) // seed (no receipt) + create-and-start + composite claim, both keyed
 	var failures, receipts int
 	scalarSQL(t, m.f.operator.QueryRow(`SELECT
  (SELECT count(*) FROM audit.entries WHERE tenant_id=$1 AND actor_id=$2 AND action='workflows.outcome_failed' AND NOT allowed
@@ -80,5 +80,5 @@ func TestR018ApprovalCompositeConflictLeavesAuditedPendingDecision(t *testing.T)
 		t.Fatal("non-conflicting outcome did not commit with the signal")
 	}
 	m.counts(t, decided, 1)
-	m9rCommandCounts(t, m.f, m.app, 3, 1, 4)
+	m9rCommandCounts(t, m.f, m.app, 3, 2, 4)
 }
