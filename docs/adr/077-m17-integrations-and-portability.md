@@ -1,6 +1,6 @@
 # ADR-077: M17 integrations and portability — connector conformance, application bundles, data dictionary
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: M17 (V3 roadmap "Integrations + Portability"); `internal/portability` (new), `internal/platform/access`,
   `internal/policy`, `internal/audit`, `internal/tools` (tests only), `internal/config` (tests only), `cmd/bundle` (new)

@@ -1,6 +1,6 @@
 # ADR-070: Tenant service principals for scheduled work
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: R-002, identity, tenant IAM, access routes, audit, R-020 seats
 

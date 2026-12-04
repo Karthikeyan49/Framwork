@@ -1,6 +1,6 @@
 # ADR-065: Native tenant write entitlements and seats
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: R-020, tenant IAM, preview data, workflow and event runtime
 

@@ -1,6 +1,6 @@
 # ADR-064: Opt-in application size limits
 
-- Status: proposed for team review
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: FW-002 / R-009, draft through candidate and release readers
 

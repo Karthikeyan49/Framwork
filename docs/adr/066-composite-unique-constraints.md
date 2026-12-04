@@ -1,6 +1,6 @@
 # ADR-066 Composite unique constraints
 
-- Status: proposed for team review
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: FW-004 / R-018, application schema and IR 1.6.0, governed preview data
 

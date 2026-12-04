@@ -1,6 +1,6 @@
 # ADR-079: M19 optional WASM extensions are not started
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: M19 (roadmap `docs/v3/roadmap/50_RESTRUCTURED_MILESTONES.md`)
 

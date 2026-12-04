@@ -1,6 +1,6 @@
 # ADR069 Complete document reads
 
-- Status: proposed, pending PostgreSQL verification
+- Status: accepted. Decided by the project owner on 2026-12-05. The PostgreSQL verification below still applies.
 - Date: 2026-12-03
 - Scope: R-017, HTTP v1 preview record queries and dynamic record storage
 

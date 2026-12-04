@@ -1,6 +1,6 @@
 # ADR-071: Membership roles in the session response (R-014)
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: identity/session API (`GET /v1/session`), `internal/tenant`
 

@@ -1,6 +1,6 @@
 # ADR-067: Atomic create and approval outcome writes
 
-- Status: proposed
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: R-016, preview record commands, authoring 1.6.0, workflow signals
 

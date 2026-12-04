@@ -1,6 +1,6 @@
 # ADR-075: M16b ERP domain packs — accounting posting engine and inventory
 
-- Status: proposed for team review
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: M16b (V3 M16 ERP Domain Foundations, second package); `internal/erp` (decimals),
   `internal/erp/accounting`, `internal/erp/inventory` (new, pure), `internal/erp/erpdb` (accounting, inventory),

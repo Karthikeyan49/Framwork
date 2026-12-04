@@ -1,6 +1,6 @@
 # ADR078 — Mixed HTTP load and route budgets
 
-- Status: proposed, pending Linux measurement and independent review
+- Status: accepted. Decided by the project owner on 2026-12-05. The load thresholds are still set from the first representative Linux run.
 - Date: 2026-12-03
 - Scope: M18 synthetic workloads, API database timing and additive query access paths
 

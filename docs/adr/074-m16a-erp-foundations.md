@@ -1,6 +1,6 @@
 # ADR-074 ERP foundations: gapless numbers, FX snapshots, business calendars
 
-- Status: proposed for team review
+- Status: accepted. Decided by the project owner on 2026-12-05.
 - Date: 2026-12-03
 - Scope: M16a (V3 M16 ERP Domain Foundations, first package); `internal/erp`,
   `internal/erp/erpdb`, schema/IR 1.6.0, preview data runtime, API v1, migration 00099
@@ -88,7 +88,7 @@ already evaluate pinned inline calendars purely; that stays unchanged.
   is taken before the lock) and add no proof at COMMIT.
 - A new schema version 1.7.0 for the field keys: every SQL version gate of the
   1.4–1.6 family would have to be reopened; 1.6.0 is unreleased and already the
-  integration line's extension point (ADR064/066/067). Needs team confirmation.
+  integration line's extension point (ADR064/066/067). Confirmed by the project owner on 2026-12-05.
 - An outbox event type `erp.*`: the outbox CHECK and every consumer accept only
   record events. Record posting emits `record.updated`; configuration changes and
   cancellations are audit-only for now.
