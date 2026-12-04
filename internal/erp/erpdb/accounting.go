@@ -766,7 +766,10 @@ func (Store) Journals(ctx context.Context, q postgres.Executor, a tenant.Access,
 	if !valid(a) || status != "" && status != "draft" && status != "posted" {
 		return nil, ErrInvalid
 	}
-	query := `SELECT journal_id::text,status,to_char(journal_date,'YYYY-MM-DD'),description,base_currency,COALESCE(journal_number,''),created_at FROM runtime.erp_journals WHERE tenant_id=$1`
+	// The cast output is renamed so ORDER BY journal_id names the uuid column: an unnamed
+	// journal_id::text output would win name resolution, sort the text instead and stop the
+	// (tenant_id[,status],created_at DESC,journal_id) indexes from supplying the order (M18).
+	query := `SELECT journal_id::text AS journal_key,status,to_char(journal_date,'YYYY-MM-DD'),description,base_currency,COALESCE(journal_number,''),created_at FROM runtime.erp_journals WHERE tenant_id=$1`
 	args := []any{a.TenantID()}
 	if status != "" {
 		query += ` AND status=$2`
