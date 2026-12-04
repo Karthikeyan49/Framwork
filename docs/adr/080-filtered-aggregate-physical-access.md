@@ -1,6 +1,6 @@
 # ADR-080: Filtered certified aggregates read only matching rows, in heap order
 
-- Status: proposed. Requested by the project owner on 2026-12-04; pending team review.
+- Status: accepted. Decided by the project owner on 2026-12-04.
   Amends one clause each of ADR053 and ADR059, for filtered SQL_V1 aggregates only.
 - Date: 2026-12-04
 - Scope: M9R R3d SQL_V1 aggregates with a value filter; `internal/runtime/data/aggregate.go`
