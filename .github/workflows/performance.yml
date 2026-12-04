@@ -1,10 +1,15 @@
 name: Framework performance floors
-# Manual only: started from the Actions tab (Run workflow). The hosted runner is a
-# 4-core, 16 GiB VM shared by PostgreSQL, the API and the load client, so a pass is
-# evidence but not the ADR058 reference (4 CPUs for PostgreSQL alone). Thresholds
-# are the tests' own; nothing here changes them.
+# Not on every push. GitHub offers "Run workflow" only for files on the default
+# branch, so on naresh it also runs when this file changes; repeat a run with
+# "Re-run jobs" on its page. The hosted runner is a 4-core, 16 GiB VM shared by
+# PostgreSQL, the API and the load client, so a pass is evidence but not the ADR058
+# reference (4 CPUs for PostgreSQL alone). Thresholds are the tests' own; nothing
+# here changes them.
 on:
   workflow_dispatch:
+  push:
+    branches: [naresh]
+    paths: ['.github/workflows/performance.yml']
 permissions:
   contents: read
 concurrency:
