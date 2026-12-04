@@ -293,6 +293,10 @@ var m13DroppedMessages = map[string][]string{
 	"runtime.register_numeric_index/9": {"index budget"},
 	// 00022/00023 (M9R) turn the worker check of the lease probe into a false result (control.worker_principal()).
 	"control.check_workflow_lease/5": {"scoped worker required"},
+	// 00097 (R-018 composite unique) moves the body into runtime.authorize_unique_key_set, which
+	// authorize_unique_write now calls with key_ids NULL: the same caller, scope, payload and per-field
+	// unique_authorized checks still raise this message, one function deeper.
+	"runtime.authorize_unique_write/7": {"unique write denied"},
 }
 
 // TestM13IntegrationReplacedFunctionsKeepTheirGuards: every SQL function that more than one migration
