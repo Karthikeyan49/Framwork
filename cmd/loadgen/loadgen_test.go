@@ -342,3 +342,29 @@ func TestDevTokenUsesLocalIdentityProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestClientSkipsStayOutOfRouteErrorRate(t *testing.T) {
+	c := &classStats{Errors: make(map[string]int), ClientSkips: make(map[string]int)}
+	for range 98 {
+		c.add(sample{class: "member_count", attempted: true, latency: time.Millisecond, hasDBTime: true, database: time.Millisecond})
+	}
+	c.add(sample{class: "member_count", failure: "client_saturated"})
+	c.add(sample{class: "member_count", failure: "generator_late"})
+	c.summarize(1)
+	if c.ErrorRate != 0 || c.Successes != 98 || c.Attempts != 98 || c.ClientSkips["client_saturated"] != 1 || c.ClientSkips["generator_late"] != 1 || len(c.Errors) != 0 {
+		t.Fatal("generator skips were counted as route errors or lost")
+	}
+	c.add(sample{class: "member_count", attempted: true, latency: time.Millisecond, failure: "http_500"})
+	c.summarize(1)
+	if c.ErrorRate != 1.0/99 || c.Errors["http_500"] != 1 {
+		t.Fatal("an attempted failure must still count as a route error")
+	}
+	r := report{Classes: map[string]*classStats{}}
+	for _, class := range routeClasses() {
+		r.Classes[class] = &classStats{Errors: map[string]int{}}
+	}
+	r.Classes["member_count"] = c
+	if md := r.markdown(); !strings.Contains(md, "http_500=1, skipped client_saturated=1, generator_late=1") {
+		t.Fatal("Markdown must show generator skips apart from errors")
+	}
+}

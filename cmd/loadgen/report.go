@@ -71,6 +71,7 @@ type classStats struct {
 	Attempts         int            `json:"http_attempts"`
 	Successes        int            `json:"successes"`
 	Errors           map[string]int `json:"errors"`
+	ClientSkips      map[string]int `json:"client_skips"`
 	P50MS            float64        `json:"p50_ms"`
 	P95MS            float64        `json:"p95_ms"`
 	P99MS            float64        `json:"p99_ms"`
@@ -82,7 +83,20 @@ type classStats struct {
 
 func milliseconds(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
+// clientSkip reports scenarios the generator never started. The offered scenario
+// drop rate already counts them, so they are kept out of route error rates.
+func clientSkip(failure string) bool {
+	return failure == "generator_late" || failure == "client_saturated"
+}
+
 func (c *classStats) add(s sample) {
+	if clientSkip(s.failure) {
+		if c.ClientSkips == nil {
+			c.ClientSkips = make(map[string]int)
+		}
+		c.ClientSkips[s.failure]++
+		return
+	}
 	if s.attempted {
 		c.Attempts++
 		c.latencies = append(c.latencies, s.latency)
@@ -221,6 +235,14 @@ func (r report) markdown() string {
 			kinds = append(kinds, fmt.Sprintf("%s=%d", k, n))
 		}
 		slices.Sort(kinds)
+		skips := make([]string, 0, len(s.ClientSkips))
+		for k, n := range s.ClientSkips {
+			skips = append(skips, fmt.Sprintf("%s=%d", k, n))
+		}
+		slices.Sort(skips)
+		if len(skips) > 0 {
+			kinds = append(kinds, "skipped "+strings.Join(skips, ", "))
+		}
 		p50, p95, p99, db := "—", "—", "—", "—"
 		if s.Attempts > 0 {
 			p50, p95, p99 = fmt.Sprintf("%.3f", s.P50MS), fmt.Sprintf("%.3f", s.P95MS), fmt.Sprintf("%.3f", s.P99MS)

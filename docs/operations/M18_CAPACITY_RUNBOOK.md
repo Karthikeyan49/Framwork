@@ -150,7 +150,9 @@ sanitized artifacts. [Capacity report template](CAPACITY_REPORT.md)
   error responses. Transport time includes response draining and excludes
   client JSON encoding and decoding. Spot-check sample counts and the closed error
   classes before comparing latency. The gate tracks scheduler misses and
-  client saturation separately from HTTP attempts.
+  client saturation separately from HTTP attempts. These generator skips are
+  listed per route as `client_skips` and count only toward the offered scenario
+  drop rate, not toward a route's error rate.
 - Maximum DB time is the sum of traced statement durations for the slowest
   request in its class. Compare it with HTTP latency and pool wait deltas.
   DB time excludes client-side decoding, admission queue time, and untraced

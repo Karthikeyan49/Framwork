@@ -63,7 +63,7 @@ type phase struct {
 func runPhase(ctx context.Context, f fixture, o runOptions, duration time.Duration, execute func(context.Context, job, func(sample))) phase {
 	p := phase{stats: make(map[string]*classStats)}
 	for _, class := range routeClasses() {
-		p.stats[class] = &classStats{Errors: make(map[string]int)}
+		p.stats[class] = &classStats{Errors: make(map[string]int), ClientSkips: make(map[string]int)}
 	}
 	if duration == 0 {
 		return p
