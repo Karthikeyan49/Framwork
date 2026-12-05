@@ -1,6 +1,7 @@
 # ADR-080: Filtered certified aggregates read only matching rows, in heap order
 
-- Status: accepted. Decided by the project owner on 2026-12-04.
+- Status: accepted. Decided by the project owner on 2026-12-04; narrowed by the owner on
+  2026-12-05 (decision point 2 applies to mapped datasets only).
   Amends one clause each of ADR053 and ADR059, for filtered SQL_V1 aggregates only.
 - Date: 2026-12-04
 - Scope: M9R R3d SQL_V1 aggregates with a value filter; `internal/runtime/data/aggregate.go`
@@ -54,7 +55,8 @@ For an SQL_V1 aggregate request that has a value filter, and for no other reques
    `custom_data`; they never reference owner, team or ACL headers. DataScope, record
    shares, the canonical identity join (ADR056), projections (ADR052), LIMIT 100001 and
    aggregation stay exactly where they are. The filter is not repeated outside.
-2. **No plain index scan for filtered reads (amends ADR053).** After the ADR053 settings,
+2. **No plain index scan for filtered reads on mapped datasets (amends ADR053).** Only when
+   the namespace is a dataset generation (mapped, current or retained), after the ADR053 settings,
    the kernel captures the effective `enable_indexscan` and sets it transaction-local to
    `off` before the aggregate statement. The same deferred restoration restores it before
    `jit` and `plan_cache_mode`, with the same rules: restore on every normal and
@@ -100,6 +102,18 @@ Alternatives considered:
   section.
 - Recovery: revert the two filtered branches in `aggregateSQL` and `aggregateSource`;
   ADR053 and ADR059 behaviour returns unchanged. No data, schema or migration is involved.
+
+## Narrowing (2026-12-05)
+
+Two full GitHub-hosted 4-vCPU gates after this decision measured unmapped `filtered_money`
+at HTTP p95 694, 766, 805 and 814ms (floor 750), against 527–643ms before it. The earlier
+single-change experiments explain why: on an unmapped namespace the inner filter alone lets
+the planner choose a sequential scan, while disabling plain index scans there made it read
+more. Decision point 2 therefore applies only when `aggregateSource` resolves a dataset
+generation, where the retained-generation heap-order cost was measured. Decision point 1 is
+unchanged for every filtered aggregate. `TestM9RSQLAggregateIndexScanOnlyForMappedFilters`
+checks that unmapped and unfiltered aggregates never change the setting and that a filtered
+aggregate on an adopted dataset does; the two restoration tests now run on an adopted dataset.
 
 ## Verification and recovery
 

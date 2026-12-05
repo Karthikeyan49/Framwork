@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -16,18 +17,100 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// ADR080: filtered SQL_V1 aggregates disable plain index scans only inside
-// their own statement window and restore the caller's setting afterwards.
+// ADR080: filtered SQL_V1 aggregates on mapped datasets disable plain index
+// scans only inside their own statement window and restore the caller's
+// setting afterwards. Unmapped namespaces never change the setting.
 func aggregateFilteredQuery() data.Query {
 	q := aggregateQuery("sum", aggregateBalance)
 	q.Filter = &data.Filter{Op: "eq", Field: aggregateUnits, Value: json.RawMessage(`9007199254740991`)}
 	return q
 }
 
+// aggregateAdopt maps the aggregate fixture's version 2 namespace to an open
+// dataset generation.
+func aggregateAdopt(t *testing.T, f *iamFixture, h http.Handler, token, app string) {
+	t.Helper()
+	root := "/v1/tenants/" + f.tenantA + "/preview/" + app
+	witness := m9rDatasetWitness(t, h, root+"/versions/2", token)
+	d := m9rDatasetCreate(t, h, root+"/datasets", token, "ADOPT", witness)
+	path := root + "/datasets/" + d.ID
+	for n := 0; d.State != "OPEN" && n < 50; n++ {
+		w := m5Call(h, path+"/verify", token, struct{}{})
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
+			t.Fatal("aggregate adoption", w.Code)
+		}
+	}
+	if d.State != "OPEN" {
+		t.Fatal("aggregate adoption sealed")
+	}
+}
+
+type aggregateIndexScanCount struct{ off atomic.Int64 }
+
+func (c *aggregateIndexScanCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if d.SQL == `SELECT set_config('enable_indexscan','off',true)` {
+		c.off.Add(1)
+	}
+	return ctx
+}
+func (*aggregateIndexScanCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestM9RSQLAggregateIndexScanOnlyForMappedFilters(t *testing.T) {
+	m8Database(t)
+	f, h, base, token, app := aggregateFixture(t)
+	want := aggregateSeed(t, f, h, base, token, app, 6)
+	p, err := f.verifier.Verify(token)
+	scalarSQL(t, err)
+	guard := data.Guard(func(context.Context, string, data.Resource) error { return nil })
+	resolve := data.ScopeResolver(func(context.Context, string, data.Resource) (policy.DataScope, error) {
+		return policy.DataScope{Kind: "ALL"}, nil
+	})
+	count := &aggregateIndexScanCount{}
+	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
+	scalarSQL(t, err)
+	cfg.Tracer = count
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	run := func(query data.Query) {
+		t.Helper()
+		s := scalarScope(t, h, base, token)
+		err := postgres.WithRuntime(context.Background(), db, func(ctx context.Context, q postgres.Executor) error {
+			a, err := m3Scope(f, ctx, q, p, f.tenantA)
+			if err != nil {
+				return err
+			}
+			page, err := (data.Store{}).QueryVisibleWithPolicy(ctx, q, s, a, "entity.contact", query, policy.Native{}, guard, resolve)
+			if err != nil {
+				return err
+			}
+			if page.Aggregate == nil || page.Aggregate.Sum != want[aggregateBalance] || page.Aggregate.Count != 6 {
+				t.Fatal("index-scan scope changed the aggregate result")
+			}
+			return nil
+		})
+		scalarSQL(t, err)
+	}
+	run(aggregateFilteredQuery())
+	run(aggregateQuery("sum", aggregateBalance))
+	if count.off.Load() != 0 {
+		t.Fatal("unmapped aggregate changed enable_indexscan")
+	}
+	aggregateAdopt(t, f, h, token, app)
+	run(aggregateQuery("sum", aggregateBalance))
+	if count.off.Load() != 0 {
+		t.Fatal("unfiltered mapped aggregate changed enable_indexscan")
+	}
+	run(aggregateFilteredQuery())
+	if count.off.Load() != 1 {
+		t.Fatal("filtered mapped aggregate kept plain index scans")
+	}
+}
+
 func TestM9RSQLAggregateFilteredHeapOrderRestoresIndexScan(t *testing.T) {
 	m8Database(t)
 	f, h, base, token, app := aggregateFixture(t)
 	want := aggregateSeed(t, f, h, base, token, app, 6)
+	aggregateAdopt(t, f, h, token, app)
 	s := scalarScope(t, h, base, token)
 	p, err := f.verifier.Verify(token)
 	scalarSQL(t, err)
@@ -91,6 +174,7 @@ func TestM9RSQLAggregateIndexScanRestoreFailureSuppressesResult(t *testing.T) {
 	m8Database(t)
 	f, h, base, token, app := aggregateFixture(t)
 	aggregateSeed(t, f, h, base, token, app, 2)
+	aggregateAdopt(t, f, h, token, app)
 	s := scalarScope(t, h, base, token)
 	p, err := f.verifier.Verify(token)
 	scalarSQL(t, err)

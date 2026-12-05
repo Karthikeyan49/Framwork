@@ -74,7 +74,7 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 	}
 	// ADR080: the authorized value filter is evaluated inside the physical
 	// boundary, so joins see only matching rows; DataScope stays outside.
-	source, err := aggregateSource(ctx, q, s, a, &b, filter)
+	source, mapped, err := aggregateSource(ctx, q, s, a, &b, filter)
 	if err != nil {
 		return Page{}, err
 	}
@@ -139,12 +139,14 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 			page, resultErr = Page{}, ErrUnavailable
 		}
 	}()
-	if filter != "" {
-		// ADR080: a value filter reads every in-namespace row's JSON. A plain
-		// index scan fetches those rows in random-UUID key order, about one heap
-		// page per row once physical order differs from key order (retained
-		// generations, data written over time). Bitmap, index-only and
-		// sequential access stay available; the setting is transaction-local.
+	if filter != "" && mapped {
+		// ADR080: a value filter reads every in-namespace row's JSON. On a mapped
+		// dataset a plain index scan fetches those rows in random-UUID key order,
+		// about one heap page per row once physical order differs from key order
+		// (retained generations, data written over time). Unmapped namespaces keep
+		// the planner's choice: the inner filter alone already lets it pick a
+		// sequential scan there. Bitmap, index-only and sequential access stay
+		// available; the setting is transaction-local.
 		var current string
 		if err = q.QueryRowContext(ctx, `SELECT current_setting('enable_indexscan')`).Scan(&current); err != nil {
 			return Page{}, err
@@ -178,7 +180,8 @@ func (st Store) aggregateSQL(ctx context.Context, q postgres.Executor, s Scope, 
 // Resolve the view branch in the SAME certified snapshot as the aggregate.
 // Scratch URIs can have adopted/evolved mappings too. A retained pin is a read
 // witness, not a requirement to match the latest generation or active binding.
-func aggregateSource(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, b *builder, filter string) (string, error) {
+// mapped reports whether the namespace is a dataset generation.
+func aggregateSource(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, b *builder, filter string) (source string, mapped bool, err error) {
 	// Bound physical access independently of outer ACL joins. There is no inner
 	// cap: all value-dependent predicates still precede LIMIT100001. ADR080: an
 	// already authorized value filter (record ID or custom_data only, alias r)
@@ -190,27 +193,27 @@ func aggregateSource(ctx context.Context, q postgres.Executor, s Scope, a tenant
 	var dataset string
 	var generation int64
 	var canonical bool
-	err := q.QueryRowContext(ctx, `SELECT d.id::text,g.generation,d.canonical_access FROM runtime.dataset_generations g JOIN runtime.datasets d ON d.tenant_id=g.tenant_id AND d.app_id=g.app_id AND d.id=g.dataset_id
+	err = q.QueryRowContext(ctx, `SELECT d.id::text,g.generation,d.canonical_access FROM runtime.dataset_generations g JOIN runtime.datasets d ON d.tenant_id=g.tenant_id AND d.app_id=g.app_id AND d.id=g.dataset_id
  WHERE g.tenant_id=$1 AND g.app_id=$2 AND g.anchor_revision=$3 AND g.anchor_hash=$4`, a.TenantID(), s.AppID(), s.DataRevision(), s.DataHash()).Scan(&dataset, &generation, &canonical)
 	if errors.Is(err, sql.ErrNoRows) {
 		if s.DatasetID() != "" {
-			return "", ErrDenied
+			return "", false, ErrDenied
 		}
-		return physical + " r", nil
+		return physical + " r", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if s.DatasetID() != "" && (dataset != s.DatasetID() || generation != s.Generation()) {
-		return "", ErrDenied
+		return "", false, ErrDenied
 	}
 	if !canonical {
-		return physical + " r", nil
+		return physical + " r", true, nil
 	}
 	id := b.bind(dataset) + "::uuid"
 	return `(SELECT src.tenant_id,src.app_id,src.metadata_revision,src.ir_hash,src.entity_id,src.id,src.custom_data,src.row_version,c.owner_user_id,c.owner_team_id
  FROM ` + physical + ` src JOIN (SELECT id,owner_user_id,owner_team_id FROM runtime.record_identity WHERE tenant_id=$1 AND app_id=$2 AND dataset_id=` + id + ` AND entity_id=$5 AND NOT tombstone OFFSET 0) c ON c.id=src.id
- WHERE src.tenant_id=$1 AND src.app_id=$2 AND src.metadata_revision=$3 AND src.ir_hash=$4 AND src.entity_id=$5) r`, nil
+ WHERE src.tenant_id=$1 AND src.app_id=$2 AND src.metadata_revision=$3 AND src.ir_hash=$4 AND src.entity_id=$5) r`, true, nil
 }
 
 func aggregateShape(e compiler.Entity, query Query) (compiler.Field, error) {
