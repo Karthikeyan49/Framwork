@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,8 +17,10 @@ import (
 	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/audit"
+	"github.com/Karthikeyan49/Framwork/internal/identity"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
 	"github.com/Karthikeyan49/Framwork/internal/runtime/data"
+	"github.com/Karthikeyan49/Framwork/internal/tenant"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -72,6 +75,53 @@ func (w *m9rWriteAuditDiagnostics) recordError(err error) error {
 	return err
 }
 
+// m9rWriters gives each concurrent writer its own active owner identity and its
+// own loopback source address, as n staff members on n devices would have. The
+// API's per-peer and per-subject request admission (traffic.DefaultLimits, 300
+// requests per second each) is left unchanged. With one shared token and one
+// shared address the floor measured that admission limit instead of write
+// latency: on a 4 vCPU Blacksmith runner the writers reached 275-327 requests
+// per second and 30 of 32 were rejected with 429 within a millisecond, before
+// PostgreSQL, so the floor failed with p95 near 110 ms.
+// Source addresses 127.0.0.2 and up need the whole 127.0.0.0/8 loopback (Linux).
+func m9rWriters(t *testing.T, f *iamFixture, n int) ([]string, []*http.Client) {
+	t.Helper()
+	if n < 1 || n > 250 {
+		t.Fatal("writer count out of range", n)
+	}
+	ctx := context.Background()
+	tx, err := f.operator.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal("operator transaction unavailable")
+	}
+	defer tx.Rollback()
+	ids, tokens, clients := make([]string, n), make([]string, n), make([]*http.Client, n)
+	for i := range n {
+		subject := uuid(t)
+		if ids[i], err = (identity.Store{}).Provision(ctx, tx, "https://test-issuer.example", subject, fmt.Sprintf("Writer %d", i+1), true); err != nil {
+			t.Fatal("writer seed failed", err)
+		}
+		if err = (tenant.Store{}).Provision(ctx, tx, f.tenantA, "Test workspace", ids[i], "owner", true); err != nil {
+			t.Fatal("writer membership failed", err)
+		}
+		tokens[i] = f.token(t, subject, nil)
+		dialer := &net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, byte(i+2))}}
+		clients[i] = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: dialer.DialContext, MaxIdleConnsPerHost: 2}}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Runs before newIAM's cleanup (LIFO), so memberships go before the users.
+	t.Cleanup(func() {
+		for i, c := range clients {
+			c.CloseIdleConnections()
+			_, _ = f.operator.Exec(`DELETE FROM iam.memberships WHERE tenant_id=$1 AND user_id=$2`, f.tenantA, ids[i])
+			_, _ = f.operator.Exec(`DELETE FROM iam.users WHERE id=$1`, ids[i])
+		}
+	})
+	return tokens, clients
+}
+
 func TestM9RIndependentWritePerformanceFloor(t *testing.T) {
 	runM9RWriteFloor(t, false)
 }
@@ -108,8 +158,7 @@ func runM9RWriteFloor(t *testing.T, unique bool) {
 	previous := otel.GetTracerProvider()
 	otel.SetTracerProvider(provider)
 	defer func() { otel.SetTracerProvider(previous); _ = provider.Shutdown(context.Background()) }()
-	client := &http.Client{Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
+	tokens, clients := m9rWriters(t, f, len(rows))
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -135,10 +184,10 @@ func runM9RWriteFloor(t *testing.T, unique bool) {
 				}
 				raw, _ := json.Marshal(c)
 				req, _ := http.NewRequest("POST", server.URL+base+"/commands", bytes.NewReader(raw))
-				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Authorization", "Bearer "+tokens[i])
 				req.Header.Set("Content-Type", "application/json")
 				begin := time.Now()
-				response, err := client.Do(req)
+				response, err := clients[i].Do(req)
 				if err != nil {
 					mu.Lock()
 					failures[0]++
@@ -155,8 +204,8 @@ func runM9RWriteFloor(t *testing.T, unique bool) {
 					// absence remains UNKNOWN, not a claim that the attempt aborted.
 					state := "LOOKUP_UNAVAILABLE"
 					lookup, _ := http.NewRequest("GET", server.URL+m9rReceiptPath(f, app, commandKey), nil)
-					lookup.Header.Set("Authorization", "Bearer "+token)
-					if result, e := client.Do(lookup); e == nil {
+					lookup.Header.Set("Authorization", "Bearer "+tokens[i])
+					if result, e := clients[i].Do(lookup); e == nil {
 						var receipt data.Receipt
 						if result.StatusCode == 200 && json.NewDecoder(result.Body).Decode(&receipt) == nil && receipt.Key == commandKey && (receipt.State == "UNKNOWN" || receipt.State == "COMMITTED") {
 							state = receipt.State
