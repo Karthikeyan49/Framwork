@@ -124,6 +124,23 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		return err
 	}
 	defer db.Close()
+	hosted := c.HostedWorkspaceProfile()
+	profile := "preview"
+	if c.Environment == "production" {
+		profile = "production"
+	}
+	var migrationProbe httpserver.Probe
+	if hosted {
+		profile = "hosted_workspaces"
+		logger = logger.With("profile", profile, "workflows_enabled", c.WorkflowsEnabled, "events_enabled", c.EventsEnabled, "command_batches_enabled", c.CommandBatches)
+		migrationProbe, err = hostedMigrationProbe(db)
+		if err != nil {
+			return err
+		}
+		if err := requireHostedReady(ctx, c, logger, "migrations", migrationProbe); err != nil {
+			return err
+		}
+	}
 	if service == "framework-worker" || service == "framework-dispatcher" {
 		role := "framework_worker"
 		if service == "framework-dispatcher" {
@@ -143,12 +160,21 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		var wg sync.WaitGroup
 		jobCtx, stopJobs := context.WithCancel(ctx)
 		defer func() { stopJobs(); wg.Wait() }()
+		var runWorkflow func()
 		if service == "framework-dispatcher" && c.WorkflowsEnabled {
 			var valid bool
-			if e := db.QueryRowContext(ctx, `SELECT has_function_privilege('control.claim_workflow(uuid)','EXECUTE') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='runtime' AND c.relname='records' AND has_table_privilege(c.oid,'SELECT'))`).Scan(&valid); e != nil || !valid {
+			probe, cancel := context.WithTimeout(ctx, c.DependencyTimeout)
+			err := db.QueryRowContext(probe, `SELECT has_function_privilege('control.claim_workflow(uuid)','EXECUTE') AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='runtime' AND c.relname='records' AND has_table_privilege(c.oid,'SELECT'))`).Scan(&valid)
+			cancel()
+			if err != nil || !valid {
 				return errors.New("workflow dispatch contract unavailable")
 			}
-			wg.Go(func() { jobs.RunWorkflowDispatcher(jobCtx, db, logger) })
+			runWorkflow = func() {
+				if hosted {
+					logger.Info("workflow dispatch started", "service", service)
+				}
+				jobs.RunWorkflowDispatcher(jobCtx, db, logger)
+			}
 		}
 		if service == "framework-worker" && c.WorkflowsEnabled {
 			probe, cancel = context.WithTimeout(ctx, c.DependencyTimeout)
@@ -182,16 +208,20 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 				}
 				store.Tools = gateway
 			}
-			logger.Info("workflow execution started", "mode", "preview", "tools", toolCatalog.Len())
-			wg.Go(func() { (workflow.Worker{DB: db, Store: store}).Run(jobCtx, logger) })
+			runWorkflow = func() {
+				logger.Info("workflow execution started", "mode", profile, "tools", toolCatalog.Len())
+				(workflow.Worker{DB: db, Store: store}).Run(jobCtx, logger)
+			}
 		}
 		if !c.EventsEnabled {
-			wg.Wait()
+			if runWorkflow != nil {
+				runWorkflow()
+			}
 			logger.Info("workflow execution stopped")
 			return nil
 		}
-		if c.Environment == "production" || c.EventRedisURL == "" {
-			return errors.New("preview event delivery configuration unavailable")
+		if (c.Environment == "production" && !hosted) || c.EventRedisURL == "" {
+			return errors.New("event delivery configuration unavailable")
 		}
 		if err := c.EventBinding(service); err != nil {
 			return err
@@ -223,14 +253,16 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		if err != nil {
 			return errors.New("event transport unavailable")
 		}
-		logger.Info("event delivery started", "service", service, "mode", "preview")
+		if runWorkflow != nil {
+			wg.Go(runWorkflow)
+		}
+		logger.Info("event delivery started", "service", service, "mode", profile)
 		if service == "framework-dispatcher" {
 			events.RunDispatcher(ctx, events.Dispatcher{DB: db, Transport: broker}, logger)
 		} else {
 			events.RunConsumer(ctx, events.Consumer{DB: db, Policy: policy.Runtime{Worker: true}, Audit: audit.Postgres{}}, broker, logger)
 		}
 		logger.Info("event delivery stopped", "service", service)
-		wg.Wait()
 		return nil
 	}
 	redis, err := cache.Open(c.RedisURL)
@@ -238,7 +270,14 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		return err
 	}
 	defer redis.Close()
-	keyFile, err := os.Open(c.AuthJWKSFile)
+	keyPath := c.AuthJWKSFile
+	if hosted {
+		keyPath, err = hostedKeyPath(keyPath)
+		if err != nil {
+			return err
+		}
+	}
+	keyFile, err := os.Open(keyPath)
 	if err != nil {
 		return errors.New("authentication key set unavailable")
 	}
@@ -253,7 +292,14 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	}
 	var serviceTokens *identity.ServiceTokens
 	if c.ServiceTokenKeyFile != "" {
-		serviceTokens, err = loadServiceTokens(c.ServiceTokenKeyFile, c.AuthClockSkew)
+		keyPath := c.ServiceTokenKeyFile
+		if hosted {
+			keyPath, err = hostedKeyPath(keyPath)
+			if err != nil {
+				return err
+			}
+		}
+		serviceTokens, err = loadServiceTokens(keyPath, c.AuthClockSkew)
 		if err != nil {
 			return err
 		}
@@ -291,9 +337,8 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	if err != nil {
 		return err
 	}
-	accessAPI := access.API{CompilerCatalog: &platformCatalog, ToolCatalog: toolCatalog, DB: db, Admission: admission, Traffic: trafficGate, Auth: auth, ServiceTokens: serviceTokens, Policy: policy.Native{}, PolicyLoader: (policy.RoleStore{}).Load, Audit: audit.Postgres{}, Registry: registry, PreviewEnabled: c.Environment == "development" || c.Environment == "test", WorkflowsEnabled: c.WorkflowsEnabled, AI: aiConfig}
-	accessAPI.CommandBatches, accessAPI.BatchMaxSteps, accessAPI.BatchMaxBytes = c.CommandBatches, c.CommandBatchMaxSteps, c.CommandBatchMaxBytes
-	signIn := signin.API{Development: c.Environment != "production"}
+	accessAPI := access.API{CompilerCatalog: &platformCatalog, ToolCatalog: toolCatalog, DB: db, Admission: admission, Traffic: trafficGate, Auth: auth, ServiceTokens: serviceTokens, Policy: policy.Native{}, PolicyLoader: (policy.RoleStore{}).Load, Audit: audit.Postgres{}, Registry: registry, AI: aiConfig}
+	var signIn signin.API
 	var signInStore *cache.Client
 	if c.OIDC != nil {
 		signInStore, err = cache.Open(c.SignInRedisURL)
@@ -316,7 +361,7 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		}
 		return nil
 	}
-	handler := httpserver.Handler(httpserver.Options{Logger: logger, Origins: c.CORSOrigins, Register: func(mux *http.ServeMux) { accessAPI.Register(mux); signIn.Register(mux) }, AllowPOST: func(path string) bool { return accessAPI.AcceptsPOST(path) || signIn.AcceptsPOST(path) }, POSTBodyLimit: access.POSTBodyLimit, ProbeTimeout: c.DependencyTimeout, Probes: map[string]httpserver.Probe{"postgres": func(ctx context.Context) error { return postgres.Ping(ctx, db) }, "redis": redis.Ping, "workflows": func(ctx context.Context) error {
+	probes := map[string]httpserver.Probe{"postgres": func(ctx context.Context) error { return postgres.Ping(ctx, db) }, "redis": redis.Ping, "workflows": func(ctx context.Context) error {
 		if !c.WorkflowsEnabled {
 			return nil
 		}
@@ -326,7 +371,22 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 			return nil
 		}
 		return signInStore.ReadyLoginFlows(ctx)
-	}, "policy": func(ctx context.Context) error { return (policy.RoleStore{}).Ready(ctx, db, false) }, "events": func(ctx context.Context) error { return events.Ready(ctx, db, "framework_app") }, "identity": identityProbe, "tenant": func(ctx context.Context) error { return (tenant.Store{}).Ready(ctx, db) }, "audit": func(ctx context.Context) error { return (audit.Postgres{}).Ready(ctx, db) }, "data": func(ctx context.Context) error { return (data.Store{}).Ready(ctx, db) }, "metadata": func(ctx context.Context) error { return registry.Ready(ctx, db) }, "ai": aiProbe}})
+	}, "policy": func(ctx context.Context) error { return (policy.RoleStore{}).Ready(ctx, db, false) }, "events": func(ctx context.Context) error { return events.Ready(ctx, db, "framework_app") }, "identity": identityProbe, "tenant": func(ctx context.Context) error { return (tenant.Store{}).Ready(ctx, db) }, "audit": func(ctx context.Context) error { return (audit.Postgres{}).Ready(ctx, db) }, "data": func(ctx context.Context) error { return (data.Store{}).Ready(ctx, db) }, "metadata": func(ctx context.Context) error { return registry.Ready(ctx, db) }, "ai": aiProbe}
+	if hosted {
+		probes["migrations"] = migrationProbe
+		// Live record writes always emit durable event intent and envelopes.
+		// EVENTS_ENABLED controls delivery, including the worker's broker checks.
+		required := []string{"postgres", "policy", "audit", "events"}
+		if c.WorkflowsEnabled {
+			required = append(required, "workflows")
+		}
+		for _, name := range required {
+			if err := requireHostedReady(ctx, c, logger, name, probes[name]); err != nil {
+				return err
+			}
+		}
+	}
+	handler := apiHandler(c, accessAPI, signIn, httpserver.Options{Logger: logger, Origins: c.CORSOrigins, ProbeTimeout: c.DependencyTimeout, Probes: probes})
 	if measureLoad {
 		handler = measureLoadRequests(handler, db)
 	}
@@ -356,6 +416,18 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 	}
 	logger.Info("API stopped")
 	return nil
+}
+
+func apiHandler(c config.Config, api access.API, signIn signin.API, options httpserver.Options) http.Handler {
+	api.PreviewEnabled = c.Environment == "development" || c.Environment == "test"
+	api.HostedWorkspaces = c.HostedWorkspaceProfile()
+	api.WorkflowsEnabled = c.WorkflowsEnabled
+	api.CommandBatches, api.BatchMaxSteps, api.BatchMaxBytes = c.CommandBatches, c.CommandBatchMaxSteps, c.CommandBatchMaxBytes
+	signIn.Development = c.Environment != "production"
+	options.Register = func(mux *http.ServeMux) { api.Register(mux); signIn.Register(mux) }
+	options.AllowPOST = func(path string) bool { return api.AcceptsPOST(path) || signIn.AcceptsPOST(path) }
+	options.POSTBodyLimit = access.POSTBodyLimit
+	return httpserver.Handler(options)
 }
 
 func Main(ctx context.Context, service string) int {

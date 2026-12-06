@@ -6,6 +6,20 @@ test('all backend children preserve explicit workflow enablement',()=>{
  for(const value of ['false','true'])for(const kind of ['api','worker','dispatcher'])assert.equal(runtimeEnv({...source,WORKFLOWS_ENABLED:value},kind).WORKFLOWS_ENABLED,value)
  assert.equal(runtimeEnv({...source,WORKFLOWS_ENABLED:'false'},'web').WORKFLOWS_ENABLED,undefined)
 })
+test('hosted launch forwards feature flags without broadening credential access',()=>{
+ const configured={...source,APP_ENV:'production',HOSTED_WORKSPACES_ENABLED:'true',COMMAND_BATCHES_ENABLED:'true',SERVICE_TOKEN_KEY_FILE:'/synthetic/signing.key',TOOL_ALLOW_INTERNAL:'true'}
+ for (const kind of ['api','worker','dispatcher']) {
+  const env=runtimeEnv(configured,kind)
+  assert.equal(env.HOSTED_WORKSPACES_ENABLED,'true')
+  assert.equal(env.EVENTS_ENABLED,'true')
+  assert.equal(env.TOOL_ALLOW_INTERNAL,'true')
+  assert.equal(env.SERVICE_TOKEN_KEY_FILE,kind==='api'?configured.SERVICE_TOKEN_KEY_FILE:undefined)
+  assert.equal(env.COMMAND_BATCHES_ENABLED,kind==='api'?'true':undefined)
+  assert.equal(env.MIGRATION_DATABASE_URL,undefined)
+ }
+ assert.equal(runtimeEnv(configured,'web').HOSTED_WORKSPACES_ENABLED,undefined)
+ assert.equal(runtimeEnv({...configured,HOSTED_WORKSPACES_ENABLED:'false'},'api').COMMAND_BATCHES_ENABLED,undefined)
+})
 test('load API launcher receives only API bindings and the service signing key path',()=>{
  const configured={...source,WORKFLOWS_ENABLED:'true',SERVICE_TOKEN_KEY_FILE:'/synthetic/service.key'}
  assert.equal(runtimeKindOf('./bin/loadgen',['serve','-database','m18_load_fixture']),'load-api')

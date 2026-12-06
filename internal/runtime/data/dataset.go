@@ -170,6 +170,20 @@ func (DatasetStore) Get(ctx context.Context, q postgres.Executor, a tenant.Acces
 	return d, nil
 }
 
+// RequireWorkspace checks the dataset kind in the caller's authorized snapshot.
+// Hosted routes use the existing preview data namespace and hide sandbox IDs.
+func (DatasetStore) RequireWorkspace(ctx context.Context, q postgres.Executor, a tenant.Access, app, id string) error {
+	if !tenant.ValidID(id) {
+		return ErrInvalid
+	}
+	var environment string
+	err := q.QueryRowContext(ctx, `SELECT environment FROM runtime.datasets WHERE tenant_id=$1 AND app_id=$2 AND id=$3`, a.TenantID(), app, id).Scan(&environment)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && environment != "preview" {
+		return ErrNotFound
+	}
+	return err
+}
+
 // SandboxEvidence is the immutable freeze record bound to exact inputs.
 type SandboxEvidence struct {
 	Hash     string          `json:"hash"`
