@@ -57,6 +57,12 @@ type API struct {
 	// Bodies bounds the request bytes that serve buffers before the database admission slot, in all and per verified identity.
 	// Nil is the process default (DefaultBodyBudgetBytes and DefaultBodyBudgetPerUser).
 	Bodies *BodyBudget
+	// Command batches are an opt-in preview import surface.
+	CommandBatches bool
+	BatchMaxSteps  int
+	BatchMaxBytes  int
+	batchBodies    *BodyBudget
+	batchSlot      chan struct{}
 
 	// Recompute remembers the pure recomputation of stored release candidates and
 	// bounds the cold ones per tenant and per process (ADR102 amendment 10). Nil is
@@ -100,6 +106,12 @@ func (a API) Register(mux *http.ServeMux) {
 		a.Admission, _ = postgres.NewAdmission(limit, 128)
 	}
 	if a.PreviewEnabled && a.Registry != nil {
+		if a.CommandBatches {
+			a.batchBodies = NewBodyBudget(32<<20, int64(a.batchByteLimit())+1)
+			a.batchSlot = make(chan struct{}, 1)
+			mux.HandleFunc(batchCreatePattern, a.serve)
+			mux.HandleFunc(batchReversePattern, a.serve)
+		}
 		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/commands/{command}", a.serve)
 		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/datasets", a.serve)
 		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}", a.serve)
@@ -186,6 +198,7 @@ type reply struct {
 	body          any
 	issues        []metadata.Issue
 	constraintID  string
+	batchStep     int
 	// next, when set, continues the request after the first transaction committed
 	// (the AI provider phase and its result transaction, ADR104 A8). Its reply
 	// replaces this one.
@@ -296,6 +309,7 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	var response reply
 	var rejectedEvidence audit.Entry
 	localCommand := recordMutation(r)
+	batchCommand := r.Pattern == batchCreatePattern || r.Pattern == batchReversePattern
 	// The POSTs of the release builder that are idempotent by content (a candidate with the
 	// same bytes, an acceptance spec with the same body) repeat after a known abort, so that
 	// concurrent identical requests converge on the replay instead of one 409 each (review F7).
@@ -323,7 +337,15 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 		if localCommand {
 			limit = data.MaxRecordBytes + 1
 		}
-		hold := a.bodies().Hold(prePrincipal.Issuer() + "\x00" + prePrincipal.Subject())
+		budget := a.bodies()
+		if batchCommand {
+			budget = a.batchBodies
+			limit = int64(a.batchByteLimit()) + 1
+			if r.Pattern == batchReversePattern {
+				limit = batchReverseBytes + 1
+			}
+		}
+		hold := budget.Hold(prePrincipal.Issuer() + "\x00" + prePrincipal.Subject())
 		defer hold.Release()
 		booked := &bookedBody{src: r.Body, hold: hold}
 		var readErr error
@@ -339,6 +361,16 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case batchCommand:
+			var tooLarge *http.MaxBytesError
+			if int64(len(body)) >= limit || errors.As(readErr, &tooLarge) {
+				httpserver.Error(w, r, 413, "batch_body_too_large", "Batch request exceeds the byte limit")
+				return
+			}
+			if readErr != nil {
+				httpserver.Error(w, r, 400, "invalid_batch", "Batch body could not be read")
+				return
+			}
 		case localCommand:
 			if readErr != nil || len(body) > data.MaxRecordBytes {
 				httpserver.Error(w, r, 400, "invalid_query_or_command", "Data request exceeds the typed request budget")
@@ -359,6 +391,16 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	parentContext := r.Context()
+	if batchCommand && preError == nil {
+		select {
+		case a.batchSlot <- struct{}{}:
+			defer func() { <-a.batchSlot }()
+		default:
+			httpserver.Error(w, r, 503, "batch_busy", "A command batch is already running on this instance")
+			return
+		}
+		extendWriteDeadline(w, postgres.CommandBatchTimeout+10*time.Second)
+	}
 	if localCommand {
 		var cancel context.CancelFunc
 		parentContext, cancel = context.WithTimeout(parentContext, 4*time.Second)
@@ -367,7 +409,9 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	run := func(parent context.Context) error {
 		response, rejectedEvidence = reply{}, audit.Entry{}
 		p, authErr = identity.Principal{}, preError
-		if localCommand || retryRelease {
+		if batchCommand {
+			r.Body = batchReplayBody{ReadCloser: io.NopCloser(bytes.NewReader(body)), raw: body}
+		} else if localCommand || retryRelease {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		} else if preRead {
 			r.Body = replayedBody(body, bodyErr)
@@ -376,7 +420,13 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Pattern == freezePattern {
 			level = sql.LevelReadCommitted
 		}
-		return a.transactionAt(parent, level, func(ctx context.Context, tx postgres.Executor) error {
+		transact := func(parent context.Context, callback func(context.Context, postgres.Executor) error) error {
+			return a.transactionAt(parent, level, callback)
+		}
+		if batchCommand && preError == nil {
+			transact = a.batchTransaction
+		}
+		return transact(parent, func(ctx context.Context, tx postgres.Executor) error {
 			// Recheck valid signatures/time bounds after admission/queue waits and
 			// on each known-aborted retry. No token validity or policy cache.
 			if preError == nil {
@@ -477,12 +527,13 @@ func (a API) serve(w http.ResponseWriter, r *http.Request) {
 	if response.retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int((response.retryAfter+time.Second-1)/time.Second)))
 	}
-	if len(response.issues) > 0 || response.constraintID != "" {
+	if len(response.issues) > 0 || response.constraintID != "" || response.batchStep > 0 {
 		httpserver.JSON(w, response.status, struct {
 			httpserver.ErrorResponse
 			Issues       []metadata.Issue `json:"issues,omitempty"`
 			ConstraintID string           `json:"constraint_id,omitempty"`
-		}{httpserver.ErrorResponse{Code: response.code, Message: response.message, RequestID: httpserver.RequestID(r.Context())}, response.issues, response.constraintID})
+			StepIndex    int              `json:"step_index,omitempty"`
+		}{httpserver.ErrorResponse{Code: response.code, Message: response.message, RequestID: httpserver.RequestID(r.Context())}, response.issues, response.constraintID, response.batchStep})
 		return
 	}
 	if response.code != "" {
@@ -633,6 +684,9 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		if recordMutation(r) || r.Method == http.MethodPost && r.PathValue("record") != "" {
 			action = "preview.write"
 		}
+		if r.Pattern == batchCreatePattern || r.Pattern == batchReversePattern {
+			action = "preview.write"
+		}
 		if r.PathValue("command") != "" {
 			action = "commands.reconcile"
 		}
@@ -744,6 +798,10 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		return result, evidence, err
 	}
 	if resource == "preview" {
+		if r.Pattern == batchCreatePattern || r.Pattern == batchReversePattern {
+			result, err := a.commandBatch(ctx, tx, r, u, access, &evidence)
+			return result, evidence, err
+		}
 		var result reply
 		var err error
 		if r.PathValue("command") != "" {

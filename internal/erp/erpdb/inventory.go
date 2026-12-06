@@ -298,7 +298,9 @@ func lockCell(ctx context.Context, q postgres.Executor, a tenant.Access, item It
 	err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT cell_seq FROM runtime.erp_stock_entries WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 ORDER BY cell_seq DESC LIMIT 1),0),
  COALESCE((SELECT quantity_after FROM runtime.erp_stock_entries WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 ORDER BY cell_seq DESC LIMIT 1),0)::text,
  COALESCE((SELECT value_after FROM runtime.erp_stock_entries WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 ORDER BY cell_seq DESC LIMIT 1),0)::text,
- COALESCE((SELECT unit_cost FROM runtime.erp_stock_entries WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 AND unit_cost IS NOT NULL ORDER BY cell_seq DESC LIMIT 1),0)::text,
+ COALESCE((SELECT e.unit_cost FROM runtime.erp_stock_entries e WHERE e.tenant_id=$1 AND e.item_code=$2 AND e.location_code=$3 AND e.unit_cost IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM runtime.erp_stock_movements m WHERE m.tenant_id=e.tenant_id AND m.reverses_movement_id=e.movement_id)
+  ORDER BY e.cell_seq DESC LIMIT 1),0)::text,
  COALESCE((SELECT sum(quantity) FROM runtime.erp_stock_reservations WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 AND status='active' AND expires_at>now()),0)::text`,
 		a.TenantID(), item.Code, loc.Code).Scan(&c.seq, &qty, &value, &cost, &reserved)
 	if err != nil {
@@ -330,7 +332,7 @@ type pendingEntry struct {
 }
 
 // issueFrom costs an outflow of qty from a cell and consumes FIFO layers.
-func issueFrom(ctx context.Context, q postgres.Executor, a tenant.Access, item ItemRecord, c *cell, qty *big.Rat) (*big.Int, []inventory.Take, error) {
+func issueFrom(ctx context.Context, q postgres.Executor, a tenant.Access, item ItemRecord, c *cell, qty *big.Rat, batch bool) (*big.Int, []inventory.Take, error) {
 	if err := inventory.CheckIssue(c.quantity, c.reserved, qty, c.location.AllowNegative); err != nil {
 		return nil, nil, err
 	}
@@ -338,7 +340,11 @@ func issueFrom(ctx context.Context, q postgres.Executor, a tenant.Access, item I
 		cost, err := inventory.AverageIssue(c.quantity, c.value, qty, c.lastUnitCost, item.Currency)
 		return cost, nil, err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT layer_id::text,remaining_qty::text,remaining_value::text FROM runtime.erp_stock_layers WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 AND remaining_qty>0 ORDER BY cell_seq,layer_no FOR UPDATE`, a.TenantID(), item.Code, c.location.Code)
+	query := `SELECT layer_id::text,remaining_qty::text,remaining_value::text FROM runtime.erp_stock_layers WHERE tenant_id=$1 AND item_code=$2 AND location_code=$3 AND remaining_qty>0 ORDER BY cell_seq,layer_no`
+	if batch {
+		query += ` LIMIT 1001`
+	}
+	rows, err := q.QueryContext(ctx, query+` FOR UPDATE`, a.TenantID(), item.Code, c.location.Code)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -361,14 +367,19 @@ func issueFrom(ctx context.Context, q postgres.Executor, a tenant.Access, item I
 	if err = rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	if batch && len(layers) > 1000 {
+		return nil, nil, ErrBatchLayers
+	}
 	takes, cost, err := inventory.FIFOIssue(layers, qty)
 	if err != nil {
 		return nil, nil, inventory.ErrInsufficient
 	}
-	for _, t := range takes {
-		if _, err = q.ExecContext(ctx, `UPDATE runtime.erp_stock_layers SET remaining_qty=remaining_qty-$3::numeric,remaining_value=remaining_value-$4::numeric WHERE tenant_id=$1 AND layer_id=$2`,
-			a.TenantID(), t.LayerID, erp.FormatDecimal(t.Quantity, erp.QuantityScale), erp.FormatAmount(t.Value, item.Currency)); err != nil {
-			return nil, nil, err
+	if !batch {
+		for _, t := range takes {
+			if _, err = q.ExecContext(ctx, `UPDATE runtime.erp_stock_layers SET remaining_qty=remaining_qty-$3::numeric,remaining_value=remaining_value-$4::numeric WHERE tenant_id=$1 AND layer_id=$2`,
+				a.TenantID(), t.LayerID, erp.FormatDecimal(t.Quantity, erp.QuantityScale), erp.FormatAmount(t.Value, item.Currency)); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	return cost, takes, nil
@@ -394,7 +405,17 @@ func validMovement(in MovementRequest) bool {
 // through the accounting engine in the same transaction. A replay of the same
 // request key returns the movement it created.
 func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, in MovementRequest) (Movement, error) {
-	if !valid(a) || !validMovement(in) {
+	return st.move(ctx, q, a, in, false)
+}
+
+// MoveForBatch retains the exact FIFO takes needed to undo a movement. A
+// reservation is separately retained as single-use evidence by the stock pack.
+func (st Store) MoveForBatch(ctx context.Context, q postgres.Executor, a tenant.Access, in MovementRequest) (Movement, error) {
+	return st.move(ctx, q, a, in, true)
+}
+
+func (st Store) move(ctx context.Context, q postgres.Executor, a tenant.Access, in MovementRequest, batch bool) (Movement, error) {
+	if !valid(a) || !validMovement(in) || batch && in.ReservationID != "" {
 		return Movement{}, ErrInvalid
 	}
 	hash := requestHash("movement", in)
@@ -470,10 +491,11 @@ func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, 
 	}
 	var entries []pendingEntry
 	var journalValue *big.Int
+	var consumed []inventory.Take
 	switch {
 	case in.Kind == inventory.Transfer:
 		from, to := cells[in.FromLocation], cells[in.ToLocation]
-		cost, takes, err := issueFrom(ctx, q, a, item, from, abs)
+		cost, takes, err := issueFrom(ctx, q, a, item, from, abs, batch)
 		if err != nil {
 			return Movement{}, err
 		}
@@ -482,6 +504,7 @@ func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, 
 		if item.Valuation == inventory.FIFO {
 			dest.layers = takes
 		}
+		consumed = takes
 		entries = append(entries, dest)
 	case increase:
 		value, err := inventory.ReceiptValue(abs, unitCost, item.Currency)
@@ -495,11 +518,12 @@ func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, 
 		entries, journalValue = append(entries, e), value
 	default:
 		c := cells[in.Location]
-		cost, _, err := issueFrom(ctx, q, a, item, c, abs)
+		cost, takes, err := issueFrom(ctx, q, a, item, c, abs, batch)
 		if err != nil {
 			return Movement{}, err
 		}
 		entries, journalValue = append(entries, pendingEntry{cell: c, quantity: new(big.Rat).Neg(abs), value: new(big.Int).Neg(cost)}), cost
+		consumed = takes
 	}
 	app, entity, record := in.Source.columns()
 	var id string
@@ -507,24 +531,12 @@ func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, 
 		a.TenantID(), in.RequestKey, hash, string(in.Kind), item.Code, in.MovementDate, in.Reason, nullable(in.ReservationID), app, entity, record).Scan(&id); err != nil {
 		return Movement{}, err
 	}
-	for i, e := range entries {
-		e.cell.seq++
-		e.cell.quantity.Add(e.cell.quantity, e.quantity)
-		e.cell.value.Add(e.cell.value, e.value)
-		var cost sql.NullString
-		if e.unitCost != nil {
-			cost = sql.NullString{String: erp.FormatDecimal(e.unitCost, erp.UnitCostScale), Valid: true}
-		}
-		if _, err = q.ExecContext(ctx, `INSERT INTO runtime.erp_stock_entries(tenant_id,movement_id,entry_no,item_code,location_code,cell_seq,quantity,value,currency,quantity_after,value_after,unit_cost) VALUES($1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9,$10::numeric,$11::numeric,$12::numeric)`,
-			a.TenantID(), id, i+1, item.Code, e.cell.location.Code, e.cell.seq, erp.FormatDecimal(e.quantity, erp.QuantityScale), erp.FormatAmount(e.value, item.Currency), string(item.Currency),
-			erp.FormatDecimal(e.cell.quantity, erp.QuantityScale), erp.FormatAmount(e.cell.value, item.Currency), cost); err != nil {
+	if err = appendStockEntries(ctx, q, a, id, item, entries); err != nil {
+		return Movement{}, err
+	}
+	if batch && len(consumed) > 0 {
+		if err = persistBatchTakes(ctx, q, a, id, item.Currency, consumed); err != nil {
 			return Movement{}, err
-		}
-		for n, layer := range e.layers {
-			if _, err = q.ExecContext(ctx, `INSERT INTO runtime.erp_stock_layers(tenant_id,item_code,location_code,movement_id,entry_no,layer_no,cell_seq,original_qty,original_value,remaining_qty,remaining_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9::numeric,$8::numeric,$9::numeric)`,
-				a.TenantID(), item.Code, e.cell.location.Code, id, i+1, n+1, e.cell.seq, erp.FormatDecimal(layer.Quantity, erp.QuantityScale), erp.FormatAmount(layer.Value, item.Currency)); err != nil {
-				return Movement{}, err
-			}
 		}
 	}
 	if in.PostToAccounting && journalValue != nil && journalValue.Sign() > 0 {
@@ -541,6 +553,30 @@ func (st Store) Move(ctx context.Context, q postgres.Executor, a tenant.Access, 
 		}
 	}
 	return st.Movement(ctx, q, a, id)
+}
+
+func appendStockEntries(ctx context.Context, q postgres.Executor, a tenant.Access, id string, item ItemRecord, entries []pendingEntry) error {
+	for i, e := range entries {
+		e.cell.seq++
+		e.cell.quantity.Add(e.cell.quantity, e.quantity)
+		e.cell.value.Add(e.cell.value, e.value)
+		var cost sql.NullString
+		if e.unitCost != nil {
+			cost = sql.NullString{String: erp.FormatDecimal(e.unitCost, erp.UnitCostScale), Valid: true}
+		}
+		if _, err := q.ExecContext(ctx, `INSERT INTO runtime.erp_stock_entries(tenant_id,movement_id,entry_no,item_code,location_code,cell_seq,quantity,value,currency,quantity_after,value_after,unit_cost) VALUES($1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9,$10::numeric,$11::numeric,$12::numeric)`,
+			a.TenantID(), id, i+1, item.Code, e.cell.location.Code, e.cell.seq, erp.FormatDecimal(e.quantity, erp.QuantityScale), erp.FormatAmount(e.value, item.Currency), string(item.Currency),
+			erp.FormatDecimal(e.cell.quantity, erp.QuantityScale), erp.FormatAmount(e.cell.value, item.Currency), cost); err != nil {
+			return err
+		}
+		for n, layer := range e.layers {
+			if _, err := q.ExecContext(ctx, `INSERT INTO runtime.erp_stock_layers(tenant_id,item_code,location_code,movement_id,entry_no,layer_no,cell_seq,original_qty,original_value,remaining_qty,remaining_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9::numeric,$8::numeric,$9::numeric)`,
+				a.TenantID(), item.Code, e.cell.location.Code, id, i+1, n+1, e.cell.seq, erp.FormatDecimal(layer.Quantity, erp.QuantityScale), erp.FormatAmount(layer.Value, item.Currency)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Movement reads one movement with its entries and its journal.

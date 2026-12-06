@@ -27,6 +27,7 @@ var ErrCommitUnknown = errors.New("database commit outcome is unconfirmed")
 type executor struct {
 	tx             *sql.Tx
 	repeatableRead bool
+	commandBatch   bool
 }
 
 // RuntimeSnapshot identifies the repeatable-read port created by WithRuntime.
@@ -59,14 +60,14 @@ const clearContext = `SELECT pg_catalog.set_config('app.auth_issuer','',false),
 // resets persistent identity context, and owns a bounded transaction. The caller
 // must buffer results until this function succeeds. No automatic retry occurs.
 func WithRuntime(parent context.Context, db *sql.DB, run func(context.Context, Executor) error) (result error) {
-	return withRuntime(parent, db, run, sql.LevelRepeatableRead)
+	return withRuntime(parent, db, run, sql.LevelRepeatableRead, 3*time.Second)
 }
 
 // WithEventRuntime preserves live per-statement event authority. Its executor
 // does not certify a shared runtime snapshot; API/workflow callers use WithRuntime.
 // Job binding independently requires this isolation at the database boundary.
 func WithEventRuntime(parent context.Context, db *sql.DB, run func(context.Context, Executor) error) error {
-	return withRuntime(parent, db, run, sql.LevelReadCommitted)
+	return withRuntime(parent, db, run, sql.LevelReadCommitted, 3*time.Second)
 }
 
 // WithRuntimeIsolation is WithRuntime at an explicit isolation level. Only a port whose own
@@ -77,14 +78,37 @@ func WithRuntimeIsolation(parent context.Context, db *sql.DB, level sql.Isolatio
 	if level != sql.LevelRepeatableRead && level != sql.LevelReadCommitted {
 		return ErrUnavailable
 	}
-	return withRuntime(parent, db, run, level)
+	return withRuntime(parent, db, run, level, 3*time.Second)
 }
 
-func withRuntime(parent context.Context, db *sql.DB, run func(context.Context, Executor) error, isolation sql.IsolationLevel) (result error) {
+const CommandBatchTimeout = 3 * time.Minute
+
+// WithCommandBatch retains the ordinary statement, lock and idle timeouts
+// and shared snapshot, with a separate total budget for admitted imports.
+func WithCommandBatch(parent context.Context, db *sql.DB, run func(context.Context, Executor) error) error {
+	return withRuntime(parent, db, run, sql.LevelRepeatableRead, CommandBatchTimeout)
+}
+
+// CheckCommandBatchStep attributes deferred ERP invariants to their step.
+func CheckCommandBatchStep(ctx context.Context, q Executor) error {
+	e, ok := q.(executor)
+	if !ok || !e.commandBatch {
+		return ErrUnavailable
+	}
+	const erpConstraints = `SET CONSTRAINTS runtime.erp_counter_issued,runtime.erp_journal_posted_check,
+ runtime.erp_stock_entry_check,runtime.erp_movement_check,runtime.batch_stock_mirror_check`
+	if _, err := e.tx.ExecContext(ctx, erpConstraints+` IMMEDIATE`); err != nil {
+		return err
+	}
+	_, err := e.tx.ExecContext(ctx, erpConstraints+` DEFERRED`)
+	return err
+}
+
+func withRuntime(parent context.Context, db *sql.DB, run func(context.Context, Executor) error, isolation sql.IsolationLevel, budget time.Duration) (result error) {
 	if db == nil || run == nil {
 		return ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	ctx, span := otel.Tracer("framework/postgres").Start(ctx, "postgres.transaction")
 	defer span.End()
@@ -141,7 +165,7 @@ func withRuntime(parent context.Context, db *sql.DB, run func(context.Context, E
 	err = func() error {
 		bodyCtx, bodySpan := otel.Tracer("framework/postgres").Start(ctx, "postgres.transaction.body")
 		defer bodySpan.End()
-		return run(bodyCtx, executor{tx: tx, repeatableRead: isolation == sql.LevelRepeatableRead})
+		return run(bodyCtx, executor{tx: tx, repeatableRead: isolation == sql.LevelRepeatableRead, commandBatch: budget == CommandBatchTimeout})
 	}()
 	if err != nil {
 		return err

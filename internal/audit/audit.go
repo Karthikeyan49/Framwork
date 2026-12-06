@@ -20,6 +20,9 @@ type State struct {
 	EvolutionPlanHash    string `json:"evolution_plan_hash,omitempty"`
 	CommandKey           string `json:"command_key,omitempty"`
 	CommandReplayed      bool   `json:"command_replayed,omitempty"`
+	CommandBatchID       string `json:"command_batch_id,omitempty"`
+	CommandBatchStep     int    `json:"command_batch_step,omitempty"`
+	CommandBatchSteps    int    `json:"command_batch_steps,omitempty"`
 	DatasetID            string `json:"dataset_id,omitempty"`
 	DataSchemaHash       string `json:"data_schema_hash,omitempty"`
 	DataSchemaGeneration int64  `json:"data_schema_generation,omitempty"`

@@ -152,7 +152,7 @@ func (Store) Command(ctx context.Context, q postgres.Executor, s Scope, a tenant
 }
 func command(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, g Guard, resolve ...ScopeResolver) (Record, error) {
 	if c.Operation == "patch" {
-		return patch(ctx, q, s, a, entity, c, g, resolve...)
+		return patch(ctx, q, s, a, entity, c, nil, nil, g, resolve...)
 	}
 	e, err := plan(s, a, entity)
 	if err != nil {

@@ -163,6 +163,8 @@ func packReply(pattern string, result any, err error) (reply, error) {
 		out = denied(409, "erp_state_conflict", "The object's state does not allow this change")
 	case errors.Is(err, erpdb.ErrRequestReuse):
 		out = denied(409, "request_key_reused", "The request key was used for a different request")
+	case errors.As(err, &databaseError) && databaseError.Code == "55P03" && databaseError.ConstraintName == "command_batch_fence":
+		return reply{}, &requestRejection{response: denied(409, "batch_concurrent_change", "The tenant ledger is fenced by a command batch"), cause: err}
 	case errors.As(err, &databaseError) && databaseError.Code == "23505":
 		return reply{}, &requestRejection{response: denied(409, "erp_conflict", "A concurrent change or an existing object prevents this request; reload before retrying"), cause: err}
 	case errors.As(err, &databaseError) && (databaseError.Code == "23514" || databaseError.Code == "55000"):
