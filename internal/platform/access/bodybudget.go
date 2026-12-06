@@ -41,6 +41,10 @@ var releaseAuthoringPOST = regexp.MustCompile(`^/v1/tenants/[0-9a-f-]{36}/previe
 // POSTBodyLimit is shared by transport and authenticated body replay.
 func POSTBodyLimit(path string) int64 {
 	switch {
+	case batchReversePOST.MatchString(path):
+		return batchReverseBytes
+	case batchPOST.MatchString(path):
+		return batchHardMaxBytes
 	case servicePOST.MatchString(path):
 		return serviceBodyBytes
 	case metadataPOST.MatchString(path), releaseAuthoringPOST.MatchString(path):

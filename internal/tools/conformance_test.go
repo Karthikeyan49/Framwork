@@ -46,7 +46,8 @@ var outboundClient = regexp.MustCompile(`http\.Client\{|http\.Transport\{|http\.
 // calls an Executor is the workflow tool step (after its tools.invoke and workflows.activity SQL
 // decisions), the only Executor is *Gateway, and the only outbound HTTP clients in the module are
 // the gateway's own, the separately governed AI provider (ADR104) and OIDC sign-in (ADR039),
-// and the synthetic load CLI restricted to literal loopback with redirects refused (ADR078).
+// the synthetic load CLI restricted to literal loopback (ADR078), and the public
+// Framework application client for caller-configured API endpoints (ADR081).
 // A new client anywhere else fails this test until it is reviewed.
 func TestEveryToolCallGoesThroughTheGateway(t *testing.T) {
 	root := filepath.Join("..", "..")
@@ -101,7 +102,7 @@ func TestEveryToolCallGoesThroughTheGateway(t *testing.T) {
 		}
 	}
 	// Negative control: the scan is not vacuous, it finds the reviewed sites.
-	expect("outbound HTTP clients", clients, "cmd/loadgen/client.go", "internal/ai/provider_http.go", "internal/identity/login.go", "internal/tools/executor.go")
+	expect("outbound HTTP clients", clients, "cmd/loadgen/client.go", "fwclient/batches.go", "internal/ai/provider_http.go", "internal/identity/login.go", "internal/tools/executor.go")
 	expect("tool request sites", requests, "internal/runtime/workflow/tool_step.go")
 	expect("tool executors", executors, "internal/tools/executor.go")
 }

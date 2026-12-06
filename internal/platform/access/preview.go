@@ -268,6 +268,10 @@ func (a API) recordCommand(ctx context.Context, q postgres.Executor, u identity.
 	} else {
 		record, err = (data.Store{}).CommandWithPolicy(ctx, q, scope, access, entity, command, a.Policy, guard, resolve)
 	}
+	return a.finishRecordCommand(ctx, q, u, access, evidence, before, scope, entity, command, record, err, true)
+}
+
+func (a API) finishRecordCommand(ctx context.Context, q postgres.Executor, u identity.User, access tenant.Access, evidence *audit.Entry, before audit.Entry, scope data.Scope, entity string, command data.Command, record data.Record, err error, triggerWorkflows bool) (data.Record, error) {
 	if err == nil {
 		*evidence = before
 		if command.Operation == data.CreateAndStart {
@@ -285,6 +289,9 @@ func (a API) recordCommand(ctx context.Context, q postgres.Executor, u identity.
 	intent, err := a.appendRecordEvent(ctx, q, access, scope, entity, record, eventType, evidence)
 	if err != nil {
 		return data.Record{}, recordEffectsError{err}
+	}
+	if !triggerWorkflows {
+		return record, nil
 	}
 	if err = a.workflowTriggers(ctx, q, u, access, scope, intent); err != nil {
 		if u.IsServicePrincipal() && errors.Is(err, workflow.ErrDenied) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Karthikeyan49/Framwork/internal/compiler"
 	"github.com/Karthikeyan49/Framwork/internal/platform/postgres"
+	"github.com/Karthikeyan49/Framwork/internal/policy"
 	"github.com/Karthikeyan49/Framwork/internal/tenant"
 )
 
@@ -67,12 +68,40 @@ func visiblePatchBudget(e compiler.Entity, visible map[string]any, hidden []stri
 	}
 	return nil
 }
-func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, g Guard, resolve ...ScopeResolver) (Record, error) {
+
+// PatchBefore preserves missing fields separately from explicit JSON null.
+// It is private undo evidence, never part of an HTTP receipt.
+type PatchBefore struct {
+	Values map[string]any `json:"values"`
+	Absent []string       `json:"absent,omitempty"`
+}
+
+func (Store) BatchPatch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, before *PatchBefore, absent []string, engine policy.Engine, g Guard, resolve ScopeResolver) (Record, error) {
+	ctx = context.WithValue(ctx, uniquePolicyKey{}, policy.SQLFieldActions(engine))
+	return patch(ctx, q, s, a, entity, c, before, absent, g, resolve)
+}
+
+// ValidateBatchCancellation validates the pack's explicitly selected enum
+// transition before retaining it as a governed patch for a created record.
+func ValidateBatchCancellation(s Scope, a tenant.Access, entity, id, option string) error {
+	e, err := plan(s, a, entity)
+	if err != nil {
+		return err
+	}
+	f, ok := field(e, id)
+	if !ok || f.Type != "enum" || !slices.Contains(f.EnumValues, option) || compiler.SystemAssigned(f) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, entity string, c Command, capture *PatchBefore, absent []string, g Guard, resolve ...ScopeResolver) (Record, error) {
 	e, err := plan(s, a, entity)
 	if err != nil {
 		return Record{}, err
 	}
-	if !tenant.ValidID(c.ID) || c.ExpectedVersion < 1 || c.ExpectedVersion >= 9007199254740991 || len(c.Values) == 0 || len(c.Values) > 32 {
+	count := len(c.Values) + len(absent)
+	if !tenant.ValidID(c.ID) || c.ExpectedVersion < 1 || c.ExpectedVersion >= 9007199254740991 || count == 0 || count > 32 {
 		return Record{}, ErrInvalid
 	}
 	for _, action := range []string{"data.entity.read", "data.entity.write"} {
@@ -80,16 +109,22 @@ func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e
 			return Record{}, err
 		}
 	}
-	keys := make([]string, 0, len(c.Values))
+	keys := make([]string, 0, count)
 	for k := range c.Values {
 		keys = append(keys, k)
 	}
+	keys = append(keys, absent...)
 	sort.Strings(keys)
 	for _, id := range keys {
 		f, ok := field(e, id)
 		// Numbering and FX values are assigned only by create/post (ADR074).
 		if !ok || f.CoreID || compiler.SystemAssigned(f) {
 			return Record{}, ErrInvalid
+		}
+		if slices.Contains(absent, id) {
+			if _, exists := c.Values[id]; exists || f.Required {
+				return Record{}, ErrInvalid
+			}
 		}
 	}
 	b := builder{args: append(base(s, a, entity), c.ID)}
@@ -177,6 +212,19 @@ func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e
 		return Record{}, ErrDenied
 	}
 	known := before.Records[0].Values
+	if capture != nil {
+		capture.Values = make(map[string]any, len(keys))
+		for _, id := range keys {
+			if slices.Contains(before.Records[0].FieldAccess.Masked, id) {
+				return Record{}, ErrDenied
+			}
+			if value, ok := known[id]; ok {
+				capture.Values[id] = value
+			} else {
+				capture.Absent = append(capture.Absent, id)
+			}
+		}
+	}
 	for id, value := range normalized {
 		known[id] = value
 	}
@@ -194,10 +242,14 @@ func patch(ctx context.Context, q postgres.Executor, s Scope, a tenant.Access, e
 		return Record{}, err
 	}
 	payload := b.bind(string(raw)) + "::jsonb"
+	proposed := `r.custom_data || ` + payload
+	if len(absent) > 0 {
+		proposed = `(` + proposed + `) - ` + b.bind(absent) + `::text[]`
+	}
 	version := b.bind(c.ExpectedVersion)
 	// Recheck the same scopes in the UPDATE; only non-business-state predicates
 	// are admitted. Both sides use the trusted namespace and transaction snapshot.
-	result, err := q.ExecContext(ctx, `UPDATE runtime.records r SET custom_data=r.custom_data || `+payload+`,row_version=r.row_version+1,updated_at=clock_timestamp(),updated_by=iam.authenticated_actor() WHERE `+recordWhere+` AND r.id=$6 AND r.row_version=`+version+` AND EXISTS(SELECT 1 FROM runtime.read_records live WHERE live.tenant_id=r.tenant_id AND live.app_id=r.app_id AND live.metadata_revision=r.metadata_revision AND live.ir_hash=r.ir_hash AND live.entity_id=r.entity_id AND live.id=r.id AND (`+strings.ReplaceAll(where, "r.", "live.")+`))`, b.args...)
+	result, err := q.ExecContext(ctx, `UPDATE runtime.records r SET custom_data=`+proposed+`,row_version=r.row_version+1,updated_at=clock_timestamp(),updated_by=iam.authenticated_actor() WHERE `+recordWhere+` AND r.id=$6 AND r.row_version=`+version+` AND EXISTS(SELECT 1 FROM runtime.read_records live WHERE live.tenant_id=r.tenant_id AND live.app_id=r.app_id AND live.metadata_revision=r.metadata_revision AND live.ir_hash=r.ir_hash AND live.entity_id=r.entity_id AND live.id=r.id AND (`+strings.ReplaceAll(where, "r.", "live.")+`))`, b.args...)
 	if err != nil {
 		return Record{}, err
 	}

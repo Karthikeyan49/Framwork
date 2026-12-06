@@ -292,6 +292,7 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		return err
 	}
 	accessAPI := access.API{CompilerCatalog: &platformCatalog, ToolCatalog: toolCatalog, DB: db, Admission: admission, Traffic: trafficGate, Auth: auth, ServiceTokens: serviceTokens, Policy: policy.Native{}, PolicyLoader: (policy.RoleStore{}).Load, Audit: audit.Postgres{}, Registry: registry, PreviewEnabled: c.Environment == "development" || c.Environment == "test", WorkflowsEnabled: c.WorkflowsEnabled, AI: aiConfig}
+	accessAPI.CommandBatches, accessAPI.BatchMaxSteps, accessAPI.BatchMaxBytes = c.CommandBatches, c.CommandBatchMaxSteps, c.CommandBatchMaxBytes
 	signIn := signin.API{Development: c.Environment != "production"}
 	var signInStore *cache.Client
 	if c.OIDC != nil {

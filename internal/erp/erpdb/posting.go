@@ -180,9 +180,17 @@ func CaptureFX(p Posting, source, target erp.Currency) (Rate, error) {
 // CancelRecordNumbers cancels every number still issued to a record that is being
 // deleted, in the deleting transaction. The numbers stay in the ledger.
 func CancelRecordNumbers(ctx context.Context, q postgres.Executor, a tenant.Access, app string, dataRevision int64, dataHash, entity, record string) error {
+	return cancelRecordNumbers(ctx, q, a, app, dataRevision, dataHash, entity, record, "record deleted")
+}
+
+func CancelBatchRecordNumbers(ctx context.Context, q postgres.Executor, a tenant.Access, app string, dataRevision int64, dataHash, entity, record string) error {
+	return cancelRecordNumbers(ctx, q, a, app, dataRevision, dataHash, entity, record, "batch reversed")
+}
+
+func cancelRecordNumbers(ctx context.Context, q postgres.Executor, a tenant.Access, app string, dataRevision int64, dataHash, entity, record, reason string) error {
 	if !valid(a) || !tenant.ValidID(record) {
 		return ErrInvalid
 	}
-	_, err := q.ExecContext(ctx, `UPDATE runtime.erp_document_numbers SET status='cancelled',cancel_reason='record deleted',cancelled_by=iam.authenticated_actor(),cancelled_at=clock_timestamp() WHERE tenant_id=$1 AND app_id=$2 AND data_revision=$3 AND data_hash=$4 AND entity_id=$5 AND record_id=$6 AND status='issued'`, a.TenantID(), app, dataRevision, dataHash, entity, record)
+	_, err := q.ExecContext(ctx, `UPDATE runtime.erp_document_numbers SET status='cancelled',cancel_reason=$7,cancelled_by=iam.authenticated_actor(),cancelled_at=clock_timestamp() WHERE tenant_id=$1 AND app_id=$2 AND data_revision=$3 AND data_hash=$4 AND entity_id=$5 AND record_id=$6 AND status='issued'`, a.TenantID(), app, dataRevision, dataHash, entity, record, reason)
 	return err
 }

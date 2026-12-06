@@ -27,6 +27,9 @@ type Config struct {
 	HTTPServerTLS         httpserver.TLSOptions
 	APIConcurrency        int
 	APIRequestLimits      traffic.Limits
+	CommandBatches        bool
+	CommandBatchMaxSteps  int
+	CommandBatchMaxBytes  int
 	DatabaseURL           string
 	WorkerDatabaseURL     string
 	DispatcherDatabaseURL string
@@ -85,6 +88,24 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if err := loadTraffic(getenv, &c); err != nil {
 		return c, err
+	}
+	switch getenv("COMMAND_BATCHES_ENABLED") {
+	case "", "false":
+	case "true":
+		c.CommandBatches = true
+	default:
+		return c, fmt.Errorf("COMMAND_BATCHES_ENABLED must be true or false")
+	}
+	if c.CommandBatches && c.Environment == "production" {
+		return c, fmt.Errorf("COMMAND_BATCHES_ENABLED requires the development/test preview runtime")
+	}
+	c.CommandBatchMaxSteps, concurrencyErr = strconv.Atoi(value(getenv, "COMMAND_BATCH_MAX_STEPS", "50000"))
+	if concurrencyErr != nil || c.CommandBatchMaxSteps < 1 || c.CommandBatchMaxSteps > 50000 {
+		return c, fmt.Errorf("COMMAND_BATCH_MAX_STEPS must be an integer from 1 to 50000")
+	}
+	c.CommandBatchMaxBytes, concurrencyErr = strconv.Atoi(value(getenv, "COMMAND_BATCH_MAX_BYTES", "8388608"))
+	if concurrencyErr != nil || c.CommandBatchMaxBytes < 1024 || c.CommandBatchMaxBytes > 16777216 {
+		return c, fmt.Errorf("COMMAND_BATCH_MAX_BYTES must be an integer from 1024 to 16777216")
 	}
 	c.DispatcherDatabaseURL = getenv("DISPATCHER_DATABASE_URL")
 	c.EventRedisURL = getenv("EVENT_REDIS_URL")
