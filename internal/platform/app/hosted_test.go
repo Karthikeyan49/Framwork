@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Karthikeyan49/Framwork/internal/config"
 	"github.com/Karthikeyan49/Framwork/internal/metadata"
@@ -18,6 +21,44 @@ import (
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/Karthikeyan49/Framwork/internal/platform/signin"
 )
+
+func TestM21PreviewRequestsWaitForPoolProfile(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var available atomic.Bool
+	ready := watchWorkerPoolProfile(ctx, time.Second, func(context.Context) error {
+		if !available.Load() {
+			return errors.New("pool profile unavailable or incompatible")
+		}
+		return nil
+	}, false)
+	h := apiHandler(config.Config{Environment: "development"}, access.API{}, signin.API{}, httpserver.Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ApplicationReady: ready,
+	})
+	status := func(path string) int {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w.Code
+	}
+	provider := "/v1/auth/provider"
+	if status("/healthz") != 200 || status(provider) != 503 {
+		t.Fatal("startup with unknown profile must serve health and block application routes")
+	}
+	waitStatus := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for status(provider) != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("application route did not reach status %d", want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	available.Store(true)
+	waitStatus(200)
+	available.Store(false)
+	waitStatus(503)
+}
 
 func TestM20HostedAPIRoutes(t *testing.T) {
 	const root = "/v1/tenants/d94806bf-8a9f-4706-ba8b-2409571513cb/preview/app.contacts"

@@ -8,12 +8,51 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/Karthikeyan49/Framwork/db/migrations"
 	"github.com/Karthikeyan49/Framwork/internal/config"
 	"github.com/Karthikeyan49/Framwork/internal/platform/httpserver"
 	"github.com/pressly/goose/v3"
 )
+
+var errWorkerPoolProfile = errors.New("worker pools require the hosted workspace profile")
+
+func workerPoolProfileProbe(db *sql.DB, hosted bool) httpserver.Probe {
+	return func(ctx context.Context) error {
+		var compatible bool
+		if err := db.QueryRowContext(ctx, `SELECT control.worker_pool_profile_matches($1)`, hosted).Scan(&compatible); err != nil {
+			return errors.New("worker pool profile unavailable")
+		}
+		if !compatible {
+			return errWorkerPoolProfile
+		}
+		return nil
+	}
+}
+
+// Check at a fixed cadence independent of user traffic. A preview API can
+// expose its health endpoints while PostgreSQL is unavailable at startup.
+func watchWorkerPoolProfile(ctx context.Context, timeout time.Duration, probe httpserver.Probe, initiallyReady bool) func() bool {
+	var ready atomic.Bool
+	ready.Store(initiallyReady)
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				check, cancel := context.WithTimeout(ctx, timeout)
+				ready.Store(probe(check) == nil)
+				cancel()
+			}
+		}
+	}()
+	return ready.Load
+}
 
 func hostedMigrationProbe(db *sql.DB) (httpserver.Probe, error) {
 	files, err := fs.Glob(migrations.Files, "*.sql")

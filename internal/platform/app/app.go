@@ -141,6 +141,15 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 			return err
 		}
 	}
+	poolProfile := workerPoolProfileProbe(db, hosted)
+	probeCtx, cancelProbe := context.WithTimeout(ctx, c.DependencyTimeout)
+	poolErr := poolProfile(probeCtx)
+	cancelProbe()
+	// Preview API liveness is independent of PostgreSQL. Readiness still
+	// checks the profile after a database outage.
+	if poolErr != nil && (hosted || service != "framework-api" || errors.Is(poolErr, errWorkerPoolProfile)) {
+		return poolErr
+	}
 	if service == "framework-worker" || service == "framework-dispatcher" {
 		role := "framework_worker"
 		if service == "framework-dispatcher" {
@@ -372,6 +381,7 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 		}
 		return signInStore.ReadyLoginFlows(ctx)
 	}, "policy": func(ctx context.Context) error { return (policy.RoleStore{}).Ready(ctx, db, false) }, "events": func(ctx context.Context) error { return events.Ready(ctx, db, "framework_app") }, "identity": identityProbe, "tenant": func(ctx context.Context) error { return (tenant.Store{}).Ready(ctx, db) }, "audit": func(ctx context.Context) error { return (audit.Postgres{}).Ready(ctx, db) }, "data": func(ctx context.Context) error { return (data.Store{}).Ready(ctx, db) }, "metadata": func(ctx context.Context) error { return registry.Ready(ctx, db) }, "ai": aiProbe}
+	probes["worker_pools"] = poolProfile
 	if hosted {
 		probes["migrations"] = migrationProbe
 		// Live record writes always emit durable event intent and envelopes.
@@ -386,7 +396,13 @@ func run(ctx context.Context, service string, c config.Config, logger *slog.Logg
 			}
 		}
 	}
-	handler := apiHandler(c, accessAPI, signIn, httpserver.Options{Logger: logger, Origins: c.CORSOrigins, ProbeTimeout: c.DependencyTimeout, Probes: probes})
+	options := httpserver.Options{Logger: logger, Origins: c.CORSOrigins, ProbeTimeout: c.DependencyTimeout, Probes: probes}
+	if !hosted {
+		profileCtx, stopProfile := context.WithCancel(ctx)
+		defer stopProfile()
+		options.ApplicationReady = watchWorkerPoolProfile(profileCtx, c.DependencyTimeout, poolProfile, poolErr == nil)
+	}
+	handler := apiHandler(c, accessAPI, signIn, options)
 	if measureLoad {
 		handler = measureLoadRequests(handler, db)
 	}

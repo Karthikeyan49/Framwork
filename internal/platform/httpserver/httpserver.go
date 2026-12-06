@@ -18,14 +18,15 @@ import (
 
 type Probe func(context.Context) error
 type Options struct {
-	Logger        *slog.Logger
-	Origins       []string
-	Probes        map[string]Probe
-	ProbeTimeout  time.Duration
-	Register      func(*http.ServeMux)
-	AllowPOST     func(string) bool
-	AllowPUT      func(string) bool
-	POSTBodyLimit func(string) int64
+	Logger           *slog.Logger
+	Origins          []string
+	Probes           map[string]Probe
+	ProbeTimeout     time.Duration
+	Register         func(*http.ServeMux)
+	AllowPOST        func(string) bool
+	AllowPUT         func(string) bool
+	POSTBodyLimit    func(string) int64
+	ApplicationReady func() bool
 }
 type ErrorResponse struct {
 	Code      string `json:"code"`
@@ -190,6 +191,10 @@ func middleware(next http.Handler, opts Options) http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+		}
+		if opts.ApplicationReady != nil && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !opts.ApplicationReady() {
+			Error(w, r, http.StatusServiceUnavailable, "runtime_unavailable", "Application service is unavailable")
+			return
 		}
 		limit := int64(1 << 20)
 		if r.Method == http.MethodPost && opts.POSTBodyLimit != nil {
