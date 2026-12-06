@@ -23,6 +23,7 @@ var brokerUserPattern = regexp.MustCompile(`^event_[a-z][a-z0-9_]{0,62}$`)
 
 type Config struct {
 	Environment           string
+	HostedWorkspaces      bool
 	HTTPAddr              string
 	HTTPServerTLS         httpserver.TLSOptions
 	APIConcurrency        int
@@ -68,6 +69,20 @@ type Config struct {
 
 var regionPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
+func (c Config) HostedWorkspaceProfile() bool {
+	return c.Environment == "production" && c.HostedWorkspaces
+}
+
+// LocalDevelopmentPath recognizes the development key directory on either OS.
+func LocalDevelopmentPath(path string) bool {
+	for _, part := range strings.Split(strings.ReplaceAll(path, `\`, "/"), "/") {
+		if strings.EqualFold(part, ".local") {
+			return true
+		}
+	}
+	return false
+}
+
 // AIShutdownTimeout is how long a stopping API waits for its running requests when the AI builder is configured: the 70 s a creation can
 // hold its request, and ten seconds more. Without the AI builder the wait is ten seconds. SHUTDOWN_TIMEOUT overrides both, and the
 // termination grace of the orchestrator must be longer than the value in force.
@@ -89,6 +104,16 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := loadTraffic(getenv, &c); err != nil {
 		return c, err
 	}
+	switch getenv("HOSTED_WORKSPACES_ENABLED") {
+	case "", "false":
+	case "true":
+		c.HostedWorkspaces = true
+		if !c.HostedWorkspaceProfile() {
+			return c, fmt.Errorf("HOSTED_WORKSPACES_ENABLED requires APP_ENV=production")
+		}
+	default:
+		return c, fmt.Errorf("HOSTED_WORKSPACES_ENABLED must be true or false")
+	}
 	switch getenv("COMMAND_BATCHES_ENABLED") {
 	case "", "false":
 	case "true":
@@ -96,8 +121,8 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return c, fmt.Errorf("COMMAND_BATCHES_ENABLED must be true or false")
 	}
-	if c.CommandBatches && c.Environment == "production" {
-		return c, fmt.Errorf("COMMAND_BATCHES_ENABLED requires the development/test preview runtime")
+	if c.CommandBatches && c.Environment == "production" && !c.HostedWorkspaceProfile() {
+		return c, fmt.Errorf("COMMAND_BATCHES_ENABLED requires HOSTED_WORKSPACES_ENABLED in production")
 	}
 	c.CommandBatchMaxSteps, concurrencyErr = strconv.Atoi(value(getenv, "COMMAND_BATCH_MAX_STEPS", "50000"))
 	if concurrencyErr != nil || c.CommandBatchMaxSteps < 1 || c.CommandBatchMaxSteps > 50000 {
@@ -118,8 +143,8 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return c, fmt.Errorf("WORKFLOWS_ENABLED must be true or false")
 	}
-	if c.WorkflowsEnabled && c.Environment == "production" {
-		return c, fmt.Errorf("M9 preview workflows require development/test; production requires approved release activation")
+	if c.WorkflowsEnabled && c.Environment == "production" && !c.HostedWorkspaceProfile() {
+		return c, fmt.Errorf("WORKFLOWS_ENABLED requires HOSTED_WORKSPACES_ENABLED in production")
 	}
 	switch getenv("EVENTS_ENABLED") {
 	case "", "false":
@@ -128,17 +153,12 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return c, fmt.Errorf("EVENTS_ENABLED must be true or false")
 	}
-	if c.EventsEnabled && c.Environment == "production" {
-		return c, fmt.Errorf("M8 preview event delivery requires development/test; production consumers require release activation")
+	if c.EventsEnabled && c.Environment == "production" && !c.HostedWorkspaceProfile() {
+		return c, fmt.Errorf("EVENTS_ENABLED requires HOSTED_WORKSPACES_ENABLED in production")
 	}
 	if c.EventRedisURL != "" {
-		options, err := redis.ParseURL(c.EventRedisURL)
-		u, urlErr := url.Parse(c.EventRedisURL)
-		if err != nil || urlErr != nil || u.Hostname() == "" || u.User == nil || u.RawQuery != "" || u.Fragment != "" || options.Password == "" || !brokerUserPattern.MatchString(options.Username) || options.Username == "event_operator" || (u.Scheme != "redis" && u.Scheme != "rediss") {
-			return c, fmt.Errorf("EVENT_REDIS_URL requires a dedicated unambiguous sender/receiver binding")
-		}
-		if c.Environment == "production" && (options.TLSConfig == nil || options.TLSConfig.InsecureSkipVerify) {
-			return c, fmt.Errorf("EVENT_REDIS_URL requires verified TLS in production")
+		if err := c.validateEventRedis(); err != nil {
+			return c, err
 		}
 	}
 	switch c.Environment {
@@ -185,7 +205,7 @@ func Load(getenv func(string) string) (Config, error) {
 		if len(c.ServiceTokenKeyFile) > 4096 || strings.ContainsRune(c.ServiceTokenKeyFile, 0) {
 			return c, fmt.Errorf("SERVICE_TOKEN_KEY_FILE is invalid")
 		}
-		if c.Environment == "production" && strings.Contains(c.ServiceTokenKeyFile, ".local/") {
+		if c.Environment == "production" && (strings.Contains(c.ServiceTokenKeyFile, ".local/") || c.HostedWorkspaceProfile() && LocalDevelopmentPath(c.ServiceTokenKeyFile)) {
 			return c, fmt.Errorf("production requires an operator-managed service token key")
 		}
 	}
@@ -208,7 +228,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if authErr != nil || issuer.Hostname() == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Scheme != "http" && issuer.Scheme != "https") || c.AuthAudience == "" || len(c.AuthAudience) > 200 || c.AuthJWKSFile == "" {
 		return c, fmt.Errorf("AUTH_ISSUER, AUTH_AUDIENCE and AUTH_JWKS_FILE require a valid explicit authentication configuration")
 	}
-	if c.Environment == "production" && (issuer.Scheme != "https" || c.AuthIssuer == "http://localhost:8080/dev-issuer" || strings.Contains(c.AuthJWKSFile, ".local/identity")) {
+	if c.Environment == "production" && (issuer.Scheme != "https" || strings.Contains(c.AuthJWKSFile, ".local/identity") || c.HostedWorkspaceProfile() && LocalDevelopmentPath(c.AuthJWKSFile)) {
 		return c, fmt.Errorf("production requires an HTTPS issuer and an operator-managed public key set")
 	}
 	if _, _, err := net.SplitHostPort(c.HTTPAddr); err != nil {
@@ -298,6 +318,11 @@ func value(getenv func(string) string, key, fallback string) string {
 // EventBinding verifies a process-specific sender/receiver identity before it
 // can consume delivery attempts. A successful Redis PING is not that proof.
 func (c Config) EventBinding(service string) error {
+	if c.HostedWorkspaceProfile() {
+		if err := c.validateEventRedis(); err != nil {
+			return err
+		}
+	}
 	u, err := url.Parse(c.EventRedisURL)
 	expected := "event_worker"
 	if service == "framework-dispatcher" {
@@ -318,6 +343,18 @@ func (c Config) EventBinding(service string) error {
 	}
 	if err != nil || u.User == nil || u.User.Username() != expected {
 		return fmt.Errorf("dedicated event process binding required")
+	}
+	return nil
+}
+
+func (c Config) validateEventRedis() error {
+	options, err := redis.ParseURL(c.EventRedisURL)
+	u, urlErr := url.Parse(c.EventRedisURL)
+	if err != nil || urlErr != nil || u.Hostname() == "" || u.User == nil || u.RawQuery != "" || u.Fragment != "" || options.Password == "" || !brokerUserPattern.MatchString(options.Username) || options.Username == "event_operator" || (u.Scheme != "redis" && u.Scheme != "rediss") {
+		return fmt.Errorf("EVENT_REDIS_URL requires a dedicated unambiguous sender/receiver binding")
+	}
+	if c.Environment == "production" && (options.TLSConfig == nil || options.TLSConfig.InsecureSkipVerify) {
+		return fmt.Errorf("EVENT_REDIS_URL requires verified TLS in production")
 	}
 	return nil
 }

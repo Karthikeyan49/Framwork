@@ -76,7 +76,7 @@ func readDataCommand(r *http.Request, dest any) error {
 	return nil
 }
 func (a API) preview(ctx context.Context, q postgres.Executor, r *http.Request, u identity.User, access tenant.Access, evidence *audit.Entry) (reply, error) {
-	if !a.PreviewEnabled || a.Registry == nil {
+	if !a.workspaceEnabled() {
 		return denied(404, "not_found", "Preview runtime is unavailable"), nil
 	}
 	app := r.PathValue("app")

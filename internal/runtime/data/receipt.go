@@ -27,11 +27,26 @@ type Receipt struct {
 }
 
 func CommandReceipt(ctx context.Context, q postgres.Executor, a tenant.Access, app, key string) (Receipt, error) {
+	return commandReceipt(ctx, q, a, app, key, false)
+}
+
+// WorkspaceCommandReceipt covers legacy unbound records and workspace datasets.
+// Receipts for sandbox-only commands remain available through the preview API.
+func WorkspaceCommandReceipt(ctx context.Context, q postgres.Executor, a tenant.Access, app, key string) (Receipt, error) {
+	return commandReceipt(ctx, q, a, app, key, true)
+}
+
+func commandReceipt(ctx context.Context, q postgres.Executor, a tenant.Access, app, key string, workspaceOnly bool) (Receipt, error) {
 	r := Receipt{State: "UNKNOWN", Key: key}
 	if !tenant.ValidID(key) || a.ActorID() == "" || a.TenantID() == "" {
 		return r, ErrInvalid
 	}
-	err := q.QueryRowContext(ctx, `SELECT entity_id,operation,record_id::text,record_version,coalesce(to_jsonb(cr)->>'workflow_instance_id','') FROM runtime.command_receipts cr WHERE tenant_id=$1 AND actor_id=$2 AND app_id=$3 AND command_key=$4`, a.TenantID(), a.ActorID(), app, key).Scan(&r.EntityID, &r.Operation, &r.RecordID, &r.Version, &r.WorkflowInstanceID)
+	query := `SELECT entity_id,operation,record_id::text,record_version,coalesce(to_jsonb(cr)->>'workflow_instance_id','') FROM runtime.command_receipts cr WHERE tenant_id=$1 AND actor_id=$2 AND app_id=$3 AND command_key=$4`
+	if workspaceOnly {
+		query += ` AND (cr.dataset_id IS NULL OR EXISTS(SELECT 1 FROM runtime.datasets d
+ WHERE d.tenant_id=cr.tenant_id AND d.app_id=cr.app_id AND d.id=cr.dataset_id AND d.environment='preview'))`
+	}
+	err := q.QueryRowContext(ctx, query, a.TenantID(), a.ActorID(), app, key).Scan(&r.EntityID, &r.Operation, &r.RecordID, &r.Version, &r.WorkflowInstanceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}

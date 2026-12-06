@@ -59,6 +59,15 @@ export function runtimeEnv(source,kind) {
   else if(kind==='dispatcher'){env.DATABASE_URL=source.DISPATCHER_DATABASE_URL;env.DISPATCHER_DATABASE_URL=source.DISPATCHER_DATABASE_URL;env.REDIS_URL=source.EVENT_SENDER_REDIS_URL;env.EVENT_REDIS_URL=source.EVENT_SENDER_REDIS_URL;env.EVENTS_ENABLED=source.EVENTS_ENABLED}
   else if(kind==='api') {env.DATABASE_URL=source.DATABASE_URL;env.REDIS_URL=source.REDIS_URL;for(const key of ['API_DB_CONCURRENCY','API_REQUESTS_PER_SECOND','API_REQUEST_BURST','API_GLOBAL_REQUESTS_PER_SECOND','API_GLOBAL_REQUEST_BURST','AUTH_CLOCK_SKEW','OIDC_CLIENT_ID','OIDC_AUTHORIZATION_URL','OIDC_TOKEN_URL','OIDC_REDIRECT_URI','OIDC_SCOPES','SIGNIN_REDIS_URL','AI_PROVIDER_FILE','TOOL_CATALOG_FILE','SHUTDOWN_TIMEOUT','HTTP_TLS_CERT_FILE','HTTP_TLS_KEY_FILE','HTTP_TLS_CLIENT_CA_FILE','HTTP_TLS_MIN_VERSION'])if(source[key]!==undefined)env[key]=source[key]}
   else {delete env.REDIS_URL; for(const k of ['VITE_API_BASE_URL','APP_ENV'])if(source[k]!==undefined)env[k]=source[k]}
-  if(['api','worker','dispatcher'].includes(kind)){if(source.WORKFLOWS_ENABLED!==undefined)env.WORKFLOWS_ENABLED=source.WORKFLOWS_ENABLED}
+  if (['api','worker','dispatcher'].includes(kind)) {
+    for (const key of ['WORKFLOWS_ENABLED','HOSTED_WORKSPACES_ENABLED']) {
+      if (source[key] !== undefined) env[key] = source[key]
+    }
+    if (source.HOSTED_WORKSPACES_ENABLED === 'true') {
+      const hostedKeys = ['TOOL_ALLOW_INTERNAL']
+      if (kind === 'api') hostedKeys.push('EVENTS_ENABLED','COMMAND_BATCHES_ENABLED','COMMAND_BATCH_MAX_STEPS','COMMAND_BATCH_MAX_BYTES','SERVICE_TOKEN_KEY_FILE')
+      for (const key of hostedKeys) if (source[key] !== undefined) env[key] = source[key]
+    }
+  }
   return env
 }

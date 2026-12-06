@@ -1,8 +1,11 @@
 # Command batches
 
 Enable `COMMAND_BATCHES_ENABLED=true` on the development/test preview API
-after applying migration 00104. Access uses the usual bearer token, live
-workspace membership and application policy. Configure
+after applying migration 00104. In production, enable it with the
+[hosted workspace profile](../operations/HOSTED_WORKSPACES.md) and apply all
+migrations before startup. The paths and request contract are the same. A
+hosted batch changes live workspace data. Access uses the usual bearer token,
+live workspace membership and application policy. Configure
 `COMMAND_BATCH_MAX_STEPS` and `COMMAND_BATCH_MAX_BYTES` to lower the default
 50,000-step and 8 MiB limits or raise the byte limit up to 16 MiB.
 

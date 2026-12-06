@@ -28,10 +28,18 @@ func (a API) AcceptsPOST(path string) bool {
 	if a.ServiceTokens != nil && servicePOST.MatchString(path) {
 		return true
 	}
-	if a.CommandBatches && a.PreviewEnabled && a.Registry != nil && batchPOST.MatchString(path) {
-		return true
+	if a.workspaceEnabled() {
+		if a.CommandBatches && batchPOST.MatchString(path) {
+			return true
+		}
+		if a.PreviewEnabled && (sandboxPOST.MatchString(path) || releasePOST.MatchString(path) || aiPOST.MatchString(path)) {
+			return true
+		}
+		if previewPOST.MatchString(path) || rulesPOST.MatchString(path) || workflowsPOST.MatchString(path) || datasetManagementPOST.MatchString(path) || datasetDataPOST.MatchString(path) || indexesPOST.MatchString(path) || uniquePOST.MatchString(path) || recordAccessPOST.MatchString(path) || evolutionPOST.MatchString(path) {
+			return true
+		}
 	}
-	return rolePOST.MatchString(path) || teamPOST.MatchString(path) || erpPOST.MatchString(path) || erpPackPOST.MatchString(path) || a.Registry != nil && (metadataPOST.MatchString(path) || bundleImportPOST.MatchString(path) || a.PreviewEnabled && (previewPOST.MatchString(path) || rulesPOST.MatchString(path) || workflowsPOST.MatchString(path) || datasetManagementPOST.MatchString(path) || datasetDataPOST.MatchString(path) || indexesPOST.MatchString(path) || uniquePOST.MatchString(path) || sandboxPOST.MatchString(path) || releasePOST.MatchString(path) || aiPOST.MatchString(path) || recordAccessPOST.MatchString(path) || evolutionPOST.MatchString(path)))
+	return rolePOST.MatchString(path) || teamPOST.MatchString(path) || erpPOST.MatchString(path) || erpPackPOST.MatchString(path) || a.Registry != nil && (metadataPOST.MatchString(path) || bundleImportPOST.MatchString(path))
 }
 func (a API) metadata(ctx context.Context, q postgres.Executor, r *http.Request, scope tenant.Access, evidence *audit.Entry) (reply, error) {
 	if a.Registry == nil {

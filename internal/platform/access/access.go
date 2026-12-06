@@ -44,6 +44,7 @@ type API struct {
 	WorkflowEvents   events.LifecycleWriter
 	Registry         *metadata.Registry
 	PreviewEnabled   bool
+	HostedWorkspaces bool
 	WorkflowsEnabled bool
 	// Trusted platform configuration, never selected by a request or metadata.
 	CompilerCatalog *compiler.Catalog
@@ -57,7 +58,7 @@ type API struct {
 	// Bodies bounds the request bytes that serve buffers before the database admission slot, in all and per verified identity.
 	// Nil is the process default (DefaultBodyBudgetBytes and DefaultBodyBudgetPerUser).
 	Bodies *BodyBudget
-	// Command batches are an opt-in preview import surface.
+	// Command batches are an opt-in workspace import surface.
 	CommandBatches bool
 	BatchMaxSteps  int
 	BatchMaxBytes  int
@@ -78,6 +79,10 @@ func (a API) catalog() compiler.Catalog {
 		return *a.CompilerCatalog
 	}
 	return compiler.PlatformCatalog()
+}
+
+func (a API) workspaceEnabled() bool {
+	return a.Registry != nil && (a.PreviewEnabled || a.HostedWorkspaces)
 }
 
 // catalogFor is the compile catalog as one tenant sees it: a tool that the operator catalog restricts to other tenants is unknown to
@@ -106,6 +111,16 @@ func (a API) Register(mux *http.ServeMux) {
 		a.Admission, _ = postgres.NewAdmission(limit, 128)
 	}
 	if a.PreviewEnabled && a.Registry != nil {
+		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/sandboxes", a.serve)
+		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/sandboxes/{sandbox}", a.serve)
+		mux.HandleFunc(freezePattern, a.serve)
+		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/sandboxes/{sandbox}/evidence", a.serve)
+		for pattern := range releasePatterns {
+			mux.HandleFunc(pattern, a.serve)
+		}
+		a.registerAI(mux)
+	}
+	if a.workspaceEnabled() {
 		if a.CommandBatches {
 			a.batchBodies = NewBodyBudget(32<<20, int64(a.batchByteLimit())+1)
 			a.batchSlot = make(chan struct{}, 1)
@@ -119,14 +134,6 @@ func (a API) Register(mux *http.ServeMux) {
 		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/bindings", a.serve)
 		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/evolutions", a.serve)
 		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/evolutions/{evolution}", a.serve)
-		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/sandboxes", a.serve)
-		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/sandboxes/{sandbox}", a.serve)
-		mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/sandboxes/{sandbox}/freeze", a.serve)
-		mux.HandleFunc("GET /v1/tenants/{tenant}/preview/{app}/sandboxes/{sandbox}/evidence", a.serve)
-		for pattern := range releasePatterns {
-			mux.HandleFunc(pattern, a.serve)
-		}
-		a.registerAI(mux)
 		a.registerRecordExport(mux)
 		for _, op := range []string{"advance", "activate", "abort", "reverify"} {
 			mux.HandleFunc("POST /v1/tenants/{tenant}/preview/{app}/datasets/{dataset}/evolutions/{evolution}/"+op, a.serve)
@@ -798,6 +805,14 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 		return result, evidence, err
 	}
 	if resource == "preview" {
+		if id := r.PathValue("dataset"); a.HostedWorkspaces && id != "" {
+			if err := (data.DatasetStore{}).RequireWorkspace(ctx, tx, access, appID, id); err != nil {
+				result, err := datasetResult(nil, err)
+				evidence.Action += ".rejected"
+				evidence.Allow = false
+				return result, evidence, err
+			}
+		}
 		if r.Pattern == batchCreatePattern || r.Pattern == batchReversePattern {
 			result, err := a.commandBatch(ctx, tx, r, u, access, &evidence)
 			return result, evidence, err
@@ -810,7 +825,11 @@ func (a API) perform(ctx context.Context, tx postgres.Executor, r *http.Request,
 			}
 			var receipt data.Receipt
 			evidence.State.CommandKey = r.PathValue("command")
-			receipt, err = data.CommandReceipt(ctx, tx, access, appID, r.PathValue("command"))
+			readReceipt := data.CommandReceipt
+			if a.HostedWorkspaces {
+				readReceipt = data.WorkspaceCommandReceipt
+			}
+			receipt, err = readReceipt(ctx, tx, access, appID, r.PathValue("command"))
 			if err == nil && receipt.State == "COMMITTED" && !u.AllowsServiceAction(appID, receipt.EntityID, receipt.Operation) {
 				evidence.Action += ".rejected"
 				evidence.Allow = false
