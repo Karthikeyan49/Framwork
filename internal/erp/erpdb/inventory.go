@@ -119,8 +119,8 @@ func (st Store) PutItem(ctx context.Context, q postgres.Executor, a tenant.Acces
 			return ItemRecord{}, ErrInvalid
 		}
 	}
-	app, entity, record := ref.columns()
 	if expected == 0 {
+		app, entity, record := ref.columns()
 		r, err := scanItem(q.QueryRowContext(ctx, `INSERT INTO runtime.erp_items(tenant_id,item_code,name,uom,valuation,currency,inventory_account,cogs_account,adjustment_account,ref_app_id,ref_entity_id,ref_record_id,active,revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::uuid,$13,1) ON CONFLICT(tenant_id,item_code) DO NOTHING RETURNING `+itemColumns,
 			a.TenantID(), it.Code, it.Name, it.UOM, string(it.Valuation), string(it.Currency), nullable(it.InventoryAccount), nullable(it.COGSAccount), nullable(it.AdjustmentAccount), app, entity, record, it.Active))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -128,6 +128,21 @@ func (st Store) PutItem(ctx context.Context, q postgres.Executor, a tenant.Acces
 		}
 		return r, err
 	}
+	return st.updateItem(ctx, q, a, it, ref, expected)
+}
+
+// RestoreBatchItem applies a stored before-image or a deactivation during
+// owner-authorized compensation. The stored mappings can refer to accounts
+// whose postability is restored by a subsequent reverse step. References,
+// stock-history constraints and the normal revision CAS still apply.
+func (st Store) RestoreBatchItem(ctx context.Context, q postgres.Executor, a tenant.Access, before ItemRecord, expected int64) (ItemRecord, error) {
+	if !valid(a) || expected <= 0 || expected >= maxRevision || before.Item.Validate() != nil || !before.Reference.valid() {
+		return ItemRecord{}, ErrInvalid
+	}
+	return st.updateItem(ctx, q, a, before.Item, before.Reference, expected)
+}
+
+func (st Store) updateItem(ctx context.Context, q postgres.Executor, a tenant.Access, it inventory.Item, ref *Source, expected int64) (ItemRecord, error) {
 	current, err := st.item(ctx, q, a, it.Code, false)
 	if err != nil {
 		return ItemRecord{}, err
@@ -144,6 +159,7 @@ func (st Store) PutItem(ctx context.Context, q postgres.Executor, a tenant.Acces
 			return ItemRecord{}, ErrState
 		}
 	}
+	app, entity, record := ref.columns()
 	r, err := scanItem(q.QueryRowContext(ctx, `UPDATE runtime.erp_items SET name=$3,uom=$4,valuation=$5,currency=$6,inventory_account=$7,cogs_account=$8,adjustment_account=$9,ref_app_id=$10,ref_entity_id=$11,ref_record_id=$12::uuid,active=$13,revision=revision+1,changed_by=iam.authenticated_actor(),changed_at=clock_timestamp() WHERE tenant_id=$1 AND item_code=$2 AND revision=$14 RETURNING `+itemColumns,
 		a.TenantID(), it.Code, it.Name, it.UOM, string(it.Valuation), string(it.Currency), nullable(it.InventoryAccount), nullable(it.COGSAccount), nullable(it.AdjustmentAccount), app, entity, record, it.Active, expected))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -193,6 +209,14 @@ func (Store) location(ctx context.Context, q postgres.Executor, a tenant.Access,
 		return LocationRecord{}, ErrNotFound
 	}
 	return r, err
+}
+
+// Location reads one location and retains a share lock through the transaction.
+func (st Store) Location(ctx context.Context, q postgres.Executor, a tenant.Access, code string) (LocationRecord, error) {
+	if !valid(a) || !inventory.ValidCode(code) {
+		return LocationRecord{}, ErrInvalid
+	}
+	return st.location(ctx, q, a, code)
 }
 
 // PutLocation creates (expected 0) or replaces a location.

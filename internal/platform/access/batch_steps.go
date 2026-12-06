@@ -24,6 +24,7 @@ type batchExecutor struct {
 	evidence                      audit.Entry
 	journalDecision, moveDecision audit.Entry
 	checks                        []audit.Entry
+	masterRevisions               map[batchMasterKey]int64
 	guard                         data.Guard
 	resolve                       data.ScopeResolver
 }
@@ -61,9 +62,10 @@ func (x *batchExecutor) authorizeERP(ctx context.Context, pattern string) bool {
 		policy.Resource{TenantID: x.access.TenantID(), Type: "erp"}, policy.Context{RequestID: x.base.RequestID, TraceID: x.base.TraceID}))
 	x.evidence.DecisionID, x.evidence.PolicyVersion, x.evidence.Allow = decision.ID, decision.Version, decision.Allow
 	x.evidence.Action, x.evidence.Resource = erpPackWriteAction[pattern], "erp"
-	if pattern == invMovementCreate {
+	switch pattern {
+	case invMovementCreate:
 		x.moveDecision = x.evidence
-	} else {
+	case accJournalCreate, accJournalPost, accJournalReverse:
 		x.journalDecision = x.evidence
 	}
 	return decision.Allow
@@ -78,7 +80,7 @@ func (x *batchExecutor) erpEvent(ctx context.Context, index int, action, kind, o
 	if err := x.api.Audit.Append(ctx, x.q, e); err != nil {
 		return err
 	}
-	return batchEvent(ctx, x.q, x.access, x.base.State.CommandBatchID, index, kind, object)
+	return batchEvent(ctx, x.q, x.access, x.base.State.CommandBatchID, index, kind, object, "")
 }
 
 func (x *batchExecutor) apply(ctx context.Context, index int, step batchStep) (batchResult, string, error) {
@@ -87,6 +89,8 @@ func (x *batchExecutor) apply(ctx context.Context, index int, step batchStep) (b
 	var pattern string
 	var err error
 	switch result.Kind {
+	case "account", "item", "location":
+		pattern, err = x.applyMaster(ctx, &result, step)
 	case "create", "patch":
 		err = x.applyRecord(ctx, &result, step)
 	case "journal":
@@ -175,6 +179,9 @@ func (x *batchExecutor) patch(ctx context.Context, entity string, cmd data.Comma
 
 func (x *batchExecutor) reverse(ctx context.Context, original batchResult, date string, versions map[batchCreated]int64) (string, error) {
 	x.begin(original.Index)
+	if original.MasterCode != "" {
+		return x.reverseMaster(ctx, original)
+	}
 	result := batchResult{Index: original.Index, Kind: original.Kind, Entity: original.Entity}
 	if original.RecordID != "" {
 		var undo data.PatchBefore

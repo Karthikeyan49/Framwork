@@ -136,10 +136,9 @@ func (a API) commandBatch(ctx context.Context, q postgres.Executor, r *http.Requ
 	}
 	hash := batchHash(body.raw)
 	e.State.CommandKey = in.Key
-	old, err := scanBatchHeader(q.QueryRowContext(ctx, `SELECT `+batchHeaderColumns+` FROM runtime.command_batches
- WHERE tenant_id=$1 AND app_id=$2 AND actor_id=$3 AND request_key=$4 AND reverses_id IS NULL`, access.TenantID(), app, access.ActorID(), in.Key))
+	old, err := workspaceBatchReceipt(ctx, q, access, app, in.Key)
 	if err == nil {
-		return replayBatch(ctx, q, access, e, old.Receipt, hash)
+		return replayBatch(ctx, q, access, e, old, hash, app)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -169,6 +168,7 @@ func (a API) commandBatch(ctx context.Context, q postgres.Executor, r *http.Requ
 		return reply{}, err
 	}
 	var rawStep json.RawMessage
+	hasMasterSteps := false
 	for i := 1; i <= in.Count; i++ {
 		if decoder.Decode(&rawStep) != nil {
 			return batchStepFailure(e, i, "", errBatchRequest)
@@ -188,6 +188,16 @@ func (a API) commandBatch(ctx context.Context, q postgres.Executor, r *http.Requ
 		if res.Kind == "create" {
 			prior[i-1] = batchCreated{res.RecordID, res.Entity}
 		}
+		hasMasterSteps = hasMasterSteps || res.MasterCode != ""
+	}
+	if hasMasterSteps {
+		irreversible, err := erpdb.BatchIrreversibleMasterStep(ctx, q, access, id)
+		if err != nil {
+			return batchStepFailure(e, 0, "", err)
+		}
+		if irreversible != 0 {
+			return batchRejection(e, irreversible, denied(409, "batch_master_not_reversible", "The batch would prevent restoring an updated ERP master"), nil)
+		}
 	}
 	// The existing membership/role port fences the long RR request at seal.
 	// A role or user changed since the snapshot makes FOR SHARE abort.
@@ -204,11 +214,11 @@ func (a API) commandBatch(ctx context.Context, q postgres.Executor, r *http.Requ
 	})
 }
 
-func replayBatch(ctx context.Context, q postgres.Executor, access tenant.Access, e *audit.Entry, r batchReceipt, hash string) (reply, error) {
+func replayBatch(ctx context.Context, q postgres.Executor, access tenant.Access, e *audit.Entry, r batchReceipt, hash, replayApp string) (reply, error) {
 	if r.ContentHash != hash {
 		return batchRejection(e, 0, denied(409, "batch_key_reused", "This batch key already identifies a different request body"), nil)
 	}
-	receipt, err := readBatchIDs(ctx, q, access, r)
+	receipt, err := readBatchIDs(ctx, q, access, r, replayApp)
 	if err != nil {
 		return reply{}, err
 	}
@@ -225,16 +235,25 @@ func (a API) finishBatch(ctx context.Context, q postgres.Executor, access tenant
 	h.Watermark = mark
 	r, err := sealBatch(ctx, q, access, h)
 	if err != nil {
+		if batchKeyCollision(err) {
+			return batchStepFailure(e, 0, "", postgres.ErrSnapshotAborted)
+		}
 		return reply{}, err
 	}
 	e.Action = "batch.committed"
 	if r.ReversesID != "" {
 		e.Action = "batch.reversed"
 	}
-	if err = batchEvent(ctx, q, access, r.ID, 0, e.Action, r.ID); err != nil {
+	if err = batchEvent(ctx, q, access, r.ID, 0, e.Action, r.ID, ""); err != nil {
 		return reply{}, err
 	}
 	return reply{status: http.StatusOK, body: r}, nil
+}
+
+func batchKeyCollision(err error) bool {
+	var p *pgconn.PgError
+	return errors.As(err, &p) && p.Code == "23505" && p.SchemaName == "runtime" &&
+		p.TableName == "command_batch_keys" && p.ConstraintName == "command_batch_keys_pkey"
 }
 
 func (a API) loadBatchScope(ctx context.Context, q postgres.Executor, access tenant.Access, app string, selectScope batchScope, e *audit.Entry) (data.Scope, error) {
@@ -330,7 +349,7 @@ func (a API) reverseCommandBatch(ctx context.Context, q postgres.Executor, user 
 	old, err := scanBatchHeader(q.QueryRowContext(ctx, `SELECT `+batchHeaderColumns+` FROM runtime.command_batches
  WHERE tenant_id=$1 AND app_id=$2 AND reverses_id=$3`, access.TenantID(), app, target))
 	if err == nil {
-		return replayBatch(ctx, q, access, e, old.Receipt, hash)
+		return replayBatch(ctx, q, access, e, old.Receipt, hash, "")
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -352,6 +371,13 @@ func (a API) reverseCommandBatch(ctx context.Context, q postgres.Executor, user 
 	if current != original.Watermark {
 		return batchRejection(e, 0, denied(409, "batch_ledger_advanced", "A later ledger change prevents reversal"), nil)
 	}
+	changed, err := erpdb.BatchMastersChanged(ctx, q, access, target)
+	if err != nil {
+		return batchStepFailure(e, 0, "", err)
+	}
+	if changed {
+		return batchRejection(e, 0, denied(409, "batch_ledger_advanced", "A later ERP master change prevents reversal"), nil)
+	}
 	id, err := events.NewID()
 	if err != nil {
 		return reply{}, err
@@ -362,6 +388,7 @@ func (a API) reverseCommandBatch(ctx context.Context, q postgres.Executor, user 
 		return reply{}, err
 	}
 	versions := make(map[batchCreated]int64)
+	exec.masterRevisions = make(map[batchMasterKey]int64)
 	for before := original.Receipt.StepCount + 1; before > 1; {
 		page, err := batchUndoPage(ctx, q, access, target, before)
 		if err != nil {
