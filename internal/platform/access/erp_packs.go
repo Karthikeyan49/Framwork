@@ -97,18 +97,26 @@ type settingsRequest struct {
 	CalendarID       string `json:"calendar_id"`
 }
 
-type accountRequest struct {
-	ExpectedRevision int64  `json:"expected_revision"`
-	Name             string `json:"name"`
-	Type             string `json:"type"`
-	Parent           string `json:"parent,omitempty"`
-	Currency         string `json:"currency,omitempty"`
-	Postable         bool   `json:"postable"`
-	Active           bool   `json:"active"`
+type accountFields struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Parent   string `json:"parent,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Postable bool   `json:"postable"`
+	Active   bool   `json:"active"`
 }
 
-type itemRequest struct {
-	ExpectedRevision  int64         `json:"expected_revision"`
+func (in accountFields) account(code string) accounting.Account {
+	return accounting.Account{Code: code, Name: in.Name, Type: accounting.AccountType(in.Type),
+		Parent: in.Parent, Currency: erp.Currency(in.Currency), Postable: in.Postable, Active: in.Active}
+}
+
+type accountRequest struct {
+	accountFields
+	ExpectedRevision int64 `json:"expected_revision"`
+}
+
+type itemFields struct {
 	Name              string        `json:"name"`
 	UOM               string        `json:"uom"`
 	Valuation         string        `json:"valuation"`
@@ -117,15 +125,34 @@ type itemRequest struct {
 	COGSAccount       string        `json:"cogs_account,omitempty"`
 	AdjustmentAccount string        `json:"adjustment_account,omitempty"`
 	Reference         *erpdb.Source `json:"reference,omitempty"`
-	Active            bool          `json:"active"`
+}
+
+func (in itemFields) item(code string, active bool) inventory.Item {
+	return inventory.Item{Code: code, Name: in.Name, UOM: in.UOM, Valuation: inventory.Valuation(in.Valuation),
+		Currency: erp.Currency(in.Currency), InventoryAccount: in.InventoryAccount, COGSAccount: in.COGSAccount,
+		AdjustmentAccount: in.AdjustmentAccount, Active: active}
+}
+
+type itemRequest struct {
+	itemFields
+	ExpectedRevision int64 `json:"expected_revision"`
+	Active           bool  `json:"active"`
+}
+
+type locationFields struct {
+	Warehouse     string `json:"warehouse"`
+	Name          string `json:"name"`
+	AllowNegative bool   `json:"allow_negative"`
+	Active        bool   `json:"active"`
+}
+
+func (in locationFields) location(code string) inventory.Location {
+	return inventory.Location{Code: code, Warehouse: in.Warehouse, Name: in.Name, AllowNegative: in.AllowNegative, Active: in.Active}
 }
 
 type locationRequest struct {
-	ExpectedRevision int64  `json:"expected_revision"`
-	Warehouse        string `json:"warehouse"`
-	Name             string `json:"name"`
-	AllowNegative    bool   `json:"allow_negative"`
-	Active           bool   `json:"active"`
+	locationFields
+	ExpectedRevision int64 `json:"expected_revision"`
 }
 
 // packReply maps engine errors to stable codes. Every failing change becomes a
@@ -224,7 +251,7 @@ func (a API) erpPack(ctx context.Context, q postgres.Executor, r *http.Request, 
 			return bad()
 		}
 		evidence.State.ERPObject = code
-		acc, err := store.PutAccount(ctx, q, access, accounting.Account{Code: code, Name: in.Name, Type: accounting.AccountType(in.Type), Parent: in.Parent, Currency: erp.Currency(in.Currency), Postable: in.Postable, Active: in.Active}, in.ExpectedRevision)
+		acc, err := store.PutAccount(ctx, q, access, in.account(code), in.ExpectedRevision)
 		evidence.State.ERPRevision = acc.Revision
 		return packReply(r.Pattern, acc, err)
 	case accPeriods:
@@ -346,8 +373,7 @@ func (a API) erpPack(ctx context.Context, q postgres.Executor, r *http.Request, 
 			return bad()
 		}
 		evidence.State.ERPObject = code
-		it, err := store.PutItem(ctx, q, access, inventory.Item{Code: code, Name: in.Name, UOM: in.UOM, Valuation: inventory.Valuation(in.Valuation), Currency: erp.Currency(in.Currency),
-			InventoryAccount: in.InventoryAccount, COGSAccount: in.COGSAccount, AdjustmentAccount: in.AdjustmentAccount, Active: in.Active}, in.Reference, in.ExpectedRevision)
+		it, err := store.PutItem(ctx, q, access, in.item(code, in.Active), in.Reference, in.ExpectedRevision)
 		evidence.State.ERPRevision = it.Revision
 		return packReply(r.Pattern, it, err)
 	case invLocations:
@@ -365,7 +391,7 @@ func (a API) erpPack(ctx context.Context, q postgres.Executor, r *http.Request, 
 			return bad()
 		}
 		evidence.State.ERPObject = code
-		l, err := store.PutLocation(ctx, q, access, inventory.Location{Code: code, Warehouse: in.Warehouse, Name: in.Name, AllowNegative: in.AllowNegative, Active: in.Active}, in.ExpectedRevision)
+		l, err := store.PutLocation(ctx, q, access, in.location(code), in.ExpectedRevision)
 		evidence.State.ERPRevision = l.Revision
 		return packReply(r.Pattern, l, err)
 	case invMovementCreate:

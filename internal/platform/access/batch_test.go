@@ -85,13 +85,13 @@ func TestBatchHashAndChangedRequestKey(t *testing.T) {
 	var evidence audit.Entry
 	db := sql.OpenDB(batchReceiptDB{})
 	t.Cleanup(func() { _ = db.Close() })
-	replay, err := replayBatch(context.Background(), db, tenant.Access{}, &evidence, r, expected)
+	replay, err := replayBatch(context.Background(), db, tenant.Access{}, &evidence, r, expected, "")
 	replayed, ok := replay.body.(batchReceipt)
 	if err != nil || !ok || replayed.ID != r.ID || replayed.ContentHash != expected ||
 		len(replayed.CreatedRecordIDs) != 1 || replayed.CreatedRecordIDs[0] != batchTestKey || evidence.Action != "batch.replayed" {
 		t.Fatal("matching request did not recover the original receipt", err)
 	}
-	_, err = replayBatch(context.Background(), nil, tenant.Access{}, &evidence, r, batchHash([]byte("abc ")))
+	_, err = replayBatch(context.Background(), nil, tenant.Access{}, &evidence, r, batchHash([]byte("abc ")), "")
 	var rejection *requestRejection
 	if !errors.As(err, &rejection) || rejection.response.status != 409 || rejection.response.code != "batch_key_reused" {
 		t.Fatal("changed body did not refuse before receipt read", err)
@@ -112,7 +112,8 @@ func (d batchReceiptDB) QueryContext(_ context.Context, query string, _ []driver
 	if !strings.Contains(query, "FROM runtime.command_batch_steps") {
 		return nil, errors.New("unexpected receipt read")
 	}
-	return &securityIdentityRow{columns: []string{"kind", "record", "journal", "movement"}, values: []driver.Value{"create", batchTestKey, "", ""}}, nil
+	return &securityIdentityRow{columns: []string{"kind", "record", "journal", "movement", "master", "created"},
+		values: []driver.Value{"create", batchTestKey, "", "", "", false}}, nil
 }
 
 func TestBatchRoutesAndByteLimit(t *testing.T) {

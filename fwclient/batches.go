@@ -91,11 +91,47 @@ type StockMovement struct {
 	Source           *Source      `json:"source,omitempty"`
 }
 
+type AccountMaster struct {
+	Code             string `json:"code"`
+	Name             string `json:"name"`
+	Type             string `json:"type"`
+	Parent           string `json:"parent,omitempty"`
+	Currency         string `json:"currency,omitempty"`
+	Postable         bool   `json:"postable"`
+	Active           bool   `json:"active"`
+	ExpectedRevision int64  `json:"expected_revision"`
+}
+
+type ItemMaster struct {
+	Code              string  `json:"code"`
+	Name              string  `json:"name"`
+	UOM               string  `json:"uom"`
+	Valuation         string  `json:"valuation"`
+	Currency          string  `json:"currency"`
+	InventoryAccount  string  `json:"inventory_account,omitempty"`
+	COGSAccount       string  `json:"cogs_account,omitempty"`
+	AdjustmentAccount string  `json:"adjustment_account,omitempty"`
+	Reference         *Source `json:"reference,omitempty"`
+	ExpectedRevision  int64   `json:"expected_revision"`
+}
+
+type LocationMaster struct {
+	Code             string `json:"code"`
+	Warehouse        string `json:"warehouse"`
+	Name             string `json:"name"`
+	AllowNegative    bool   `json:"allow_negative"`
+	Active           bool   `json:"active"`
+	ExpectedRevision int64  `json:"expected_revision"`
+}
+
 type Step struct {
-	Create   *RecordStep    `json:"create,omitempty"`
-	Patch    *RecordStep    `json:"patch,omitempty"`
-	Journal  *JournalPost   `json:"journal,omitempty"`
-	Movement *StockMovement `json:"movement,omitempty"`
+	Create   *RecordStep     `json:"create,omitempty"`
+	Patch    *RecordStep     `json:"patch,omitempty"`
+	Journal  *JournalPost    `json:"journal,omitempty"`
+	Movement *StockMovement  `json:"movement,omitempty"`
+	Account  *AccountMaster  `json:"account,omitempty"`
+	Item     *ItemMaster     `json:"item,omitempty"`
+	Location *LocationMaster `json:"location,omitempty"`
 }
 
 func CreateRecord(entity string, values map[string]any, cancel Cancellation) Step {
@@ -109,23 +145,32 @@ func PatchRecord(entity, id string, expectedVersion int64, values map[string]any
 	return Step{Patch: &RecordStep{Entity: entity, ID: id, ExpectedVersion: expectedVersion, Values: values}}
 }
 
-func PostJournal(request JournalPost) Step { return Step{Journal: &request} }
-func MoveStock(request StockMovement) Step { return Step{Movement: &request} }
+func PostJournal(request JournalPost) Step    { return Step{Journal: &request} }
+func MoveStock(request StockMovement) Step    { return Step{Movement: &request} }
+func PutAccount(request AccountMaster) Step   { return Step{Account: &request} }
+func PutItem(request ItemMaster) Step         { return Step{Item: &request} }
+func PutLocation(request LocationMaster) Step { return Step{Location: &request} }
 
 // StepID is a reference to the record created at a one-based step index.
 func StepID(index int) string { return "$step:" + strconv.Itoa(index) + ".id" }
 
 type BatchReceipt struct {
-	ID               string    `json:"id"`
-	Key              string    `json:"key"`
-	StepCount        int       `json:"step_count"`
-	CreatedRecordIDs []string  `json:"created_record_ids"`
-	JournalIDs       []string  `json:"journal_ids"`
-	MovementIDs      []string  `json:"movement_ids"`
-	CommittedAt      time.Time `json:"committed_at"`
-	Caller           string    `json:"caller"`
-	ContentHash      string    `json:"content_hash"`
-	ReversesID       string    `json:"reverses_id,omitempty"`
+	ID                   string    `json:"id"`
+	Key                  string    `json:"key"`
+	StepCount            int       `json:"step_count"`
+	CreatedRecordIDs     []string  `json:"created_record_ids"`
+	JournalIDs           []string  `json:"journal_ids"`
+	MovementIDs          []string  `json:"movement_ids"`
+	CreatedAccountCodes  []string  `json:"created_account_codes,omitempty"`
+	UpdatedAccountCodes  []string  `json:"updated_account_codes,omitempty"`
+	CreatedItemCodes     []string  `json:"created_item_codes,omitempty"`
+	UpdatedItemCodes     []string  `json:"updated_item_codes,omitempty"`
+	CreatedLocationCodes []string  `json:"created_location_codes,omitempty"`
+	UpdatedLocationCodes []string  `json:"updated_location_codes,omitempty"`
+	CommittedAt          time.Time `json:"committed_at"`
+	Caller               string    `json:"caller"`
+	ContentHash          string    `json:"content_hash"`
+	ReversesID           string    `json:"reverses_id,omitempty"`
 }
 
 type BatchError struct {

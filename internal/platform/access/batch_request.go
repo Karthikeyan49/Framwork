@@ -52,6 +52,29 @@ type batchStep struct {
 	Patch    *batchRecordStep       `json:"patch,omitempty"`
 	Journal  *batchJournalStep      `json:"journal,omitempty"`
 	Movement *erpdb.MovementRequest `json:"movement,omitempty"`
+	Account  *batchAccountStep      `json:"account,omitempty"`
+	Item     *batchItemStep         `json:"item,omitempty"`
+	Location *batchLocationStep     `json:"location,omitempty"`
+}
+
+type batchMasterInput struct {
+	Code             string `json:"code"`
+	ExpectedRevision *int64 `json:"expected_revision"`
+}
+
+type batchAccountStep struct {
+	batchMasterInput
+	accountFields
+}
+
+type batchItemStep struct {
+	batchMasterInput
+	itemFields
+}
+
+type batchLocationStep struct {
+	batchMasterInput
+	locationFields
 }
 
 type batchJournalStep struct {
@@ -192,6 +215,8 @@ func (s batchStep) resolve(app string, prior []batchCreated) error {
 		source = s.Journal.Source
 	} else if s.Movement != nil {
 		source = s.Movement.Source
+	} else if s.Item != nil {
+		source = s.Item.Reference
 	}
 	if source != nil {
 		ref, special, err := batchReference(source.RecordID, prior)
@@ -204,16 +229,21 @@ func (s batchStep) resolve(app string, prior []batchCreated) error {
 }
 
 func (s batchStep) kind() string {
-	switch {
-	case s.Create != nil && s.Patch == nil && s.Journal == nil && s.Movement == nil:
-		return "create"
-	case s.Create == nil && s.Patch != nil && s.Journal == nil && s.Movement == nil:
-		return "patch"
-	case s.Create == nil && s.Patch == nil && s.Journal != nil && s.Movement == nil:
-		return "journal"
-	case s.Create == nil && s.Patch == nil && s.Journal == nil && s.Movement != nil:
-		return "movement"
-	default:
-		return ""
+	var kind string
+	for _, step := range [...]struct {
+		kind string
+		set  bool
+	}{
+		{"create", s.Create != nil}, {"patch", s.Patch != nil},
+		{"journal", s.Journal != nil}, {"movement", s.Movement != nil},
+		{"account", s.Account != nil}, {"item", s.Item != nil}, {"location", s.Location != nil},
+	} {
+		if step.set {
+			if kind != "" {
+				return ""
+			}
+			kind = step.kind
+		}
 	}
+	return kind
 }
