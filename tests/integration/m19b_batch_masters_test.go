@@ -365,7 +365,8 @@ func TestM19BMigrationRetainsLegacyDuplicateReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal("migration provider unavailable")
 	}
-	if _, err = p.UpTo(context.Background(), 105); err != nil {
+	// 00105 is hosted readiness. The workspace-key backfill runs in 00106.
+	if _, err = p.UpTo(context.Background(), 106); err != nil {
 		t.Fatal("workspace key migration failed")
 	}
 	fixture := m19Fixture{iam: f}

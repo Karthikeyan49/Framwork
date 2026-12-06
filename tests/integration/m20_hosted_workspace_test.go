@@ -58,7 +58,9 @@ func m20Config(t *testing.T, f *iamFixture) config.Config {
 	if parseErr != nil || (redisURL.Hostname() != "127.0.0.1" && redisURL.Hostname() != "localhost" && redisURL.Hostname() != "::1") {
 		t.Fatal("M20 fallback requires an owned local cache fixture")
 	}
-	if !strings.Contains(err.Error(), "sslmode=verify-full") && redisURL.Scheme != "redis" {
+	localPostgres := strings.Contains(err.Error(), "sslmode=verify-full")
+	localRedis := redisURL.Scheme == "redis" && err.Error() == "REDIS_URL requires verified TLS and unambiguous credentials in production"
+	if !localPostgres && !localRedis {
 		t.Fatalf("production fixture configuration failed: %v", err)
 	}
 	t.Log("standard local dependencies: using production app wiring with fixture DB/cache bindings")
@@ -73,17 +75,25 @@ func m20Config(t *testing.T, f *iamFixture) config.Config {
 
 func m20API(t *testing.T, c config.Config) http.Handler {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal("reserve owned API port")
-	}
-	c.HTTPAddr = l.Addr().String()
-	_ = l.Close()
+	c.HTTPAddr = "127.0.0.1:0"
+	address := make(chan string, 1)
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			// app.Run reports the address after opening its listener.
+			if len(groups) == 0 && attr.Key == "address" {
+				select {
+				case address <- attr.Value.String():
+				default:
+				}
+			}
+			return attr
+		},
+	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	var runErr error
 	go func() {
-		runErr = app.Run(ctx, "framework-api", c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		runErr = app.Run(ctx, "framework-api", c, logger)
 		close(stopped)
 	}()
 	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: time.Second}).DialContext, ResponseHeaderTimeout: 5 * time.Second}
@@ -99,27 +109,22 @@ func m20API(t *testing.T, c config.Config) http.Handler {
 			t.Error("hosted API did not shut down")
 		}
 	})
-	base := url.URL{Scheme: "http", Host: c.HTTPAddr}
+	base := url.URL{Scheme: "http"}
+	select {
+	case base.Host = <-address:
+	case <-stopped:
+		t.Fatalf("hosted API failed startup: %v", runErr)
+	case <-time.After(12 * time.Second):
+		t.Fatal("hosted API never opened its listener")
+	}
 	client := &http.Client{Transport: transport, Timeout: time.Second}
-	deadline := time.NewTimer(12 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		response, err := client.Get(base.String() + "/healthz")
-		if err == nil {
-			_ = response.Body.Close()
-			if response.StatusCode == http.StatusOK {
-				break
-			}
-		}
-		select {
-		case <-stopped:
-			t.Fatalf("hosted API failed startup: %v", runErr)
-		case <-deadline.C:
-			t.Fatal("hosted API never opened its listener")
-		case <-ticker.C:
-		}
+	response, err := client.Get(base.String() + "/healthz")
+	if err != nil {
+		t.Fatal("hosted API listener did not answer its health check")
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("hosted API health check returned HTTP %d", response.StatusCode)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(&base)
 	proxy.Transport = transport
