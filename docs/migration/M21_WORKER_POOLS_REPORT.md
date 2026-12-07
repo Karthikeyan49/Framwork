@@ -117,3 +117,16 @@ receipts. Reissue through the existing lease deadlines and retry budgets.
 Validate representative pool sizes, simultaneous dispatchers, loss and recovery
 on the real broker, and the provisioner hook under production TLS before rollout.
 [Hosted workspaces runbook](../operations/HOSTED_WORKSPACES.md)
+
+## Linux gate follow-up
+
+The first Linux gate on this milestone failed one check:
+`TestM13IntegrationReplacedFunctionsKeepTheirGuards` reported that `control.assign_worker/3` no longer
+raises "operator required" and "unsafe worker principal". Migration 00108 had moved both checks into
+`control.worker_assignment_role`. `control.assign_worker` calls that function first, and the pool membership
+function shares it, so the guards were still enforced, one function deeper. The move is now listed in
+`m13DroppedMessages` with this reason. The new `TestM21AssignWorkerKeepsMovedGuards` proves four things:
+a worker cannot call `control.assign_worker`; six unsafe principals (system roles, a missing role, an
+invalid name) are refused with the original message and leave the assignments unchanged; the shared
+function still contains both guards; and `control.assign_worker` runs it before any write.
+No migration changed.

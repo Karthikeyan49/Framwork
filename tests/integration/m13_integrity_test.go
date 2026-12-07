@@ -297,6 +297,10 @@ var m13DroppedMessages = map[string][]string{
 	// authorize_unique_write now calls with key_ids NULL: the same caller, scope, payload and per-field
 	// unique_authorized checks still raise this message, one function deeper.
 	"runtime.authorize_unique_write/7": {"unique write denied"},
+	// 00108 (M21 worker pools) moves the operator and principal checks into control.worker_assignment_role,
+	// which assign_worker calls first (assign_worker_pool_member shares it): both messages are still raised, one
+	// function deeper. TestM21AssignWorkerKeepsMovedGuards proves it.
+	"control.assign_worker/3": {"operator required", "unsafe worker principal"},
 }
 
 // TestM13IntegrationReplacedFunctionsKeepTheirGuards: every SQL function that more than one migration

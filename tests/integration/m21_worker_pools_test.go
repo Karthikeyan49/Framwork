@@ -242,6 +242,48 @@ func m21RequireWorkflowVisibility(t *testing.T, q interface {
 	}
 }
 
+// TestM21AssignWorkerKeepsMovedGuards: 00108 moved the operator and principal checks of control.assign_worker
+// into control.worker_assignment_role. The latest assign_worker must still refuse non-operators and every unsafe
+// principal with the original messages, and must run the shared check before it touches an assignment.
+func TestM21AssignWorkerKeepsMovedGuards(t *testing.T) {
+	m8Database(t)
+	f := newIAM(t)
+	_, worker := m8Roles(t)
+	if _, err := worker.Exec(`SELECT control.assign_worker('framework_worker',$1::uuid,true)`, f.tenantB); m21SQLState(err) != "42501" {
+		t.Fatal("a worker may call assign_worker")
+	}
+	before := 0
+	if err := f.operator.QueryRow(`SELECT count(*) FROM control.worker_principals`).Scan(&before); err != nil {
+		t.Fatal("worker assignments unreadable")
+	}
+	for _, principal := range []string{"framework_app", "framework_migrator", "framework_dispatcher", "operator", "missing_role", "Bad-Name"} {
+		_, err := f.operator.Exec(`SELECT control.assign_worker($1,$2::uuid,true)`, principal, f.tenantB)
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != "P0001" || pg.Message != "unsafe worker principal" {
+			t.Fatalf("assign_worker accepted unsafe principal %q: %s", principal, m21SQLState(err))
+		}
+	}
+	after := 0
+	if err := f.operator.QueryRow(`SELECT count(*) FROM control.worker_principals`).Scan(&after); err != nil || after != before {
+		t.Fatal("a refused assignment changed worker assignments")
+	}
+	var guarded, callsFirst bool
+	if err := f.operator.QueryRow(`SELECT
+	  position('session_user<>''framework_migrator''' in replace(h.prosrc,' ',''))>0
+	  AND position('operator required' in h.prosrc)>0 AND position('unsafe worker principal' in h.prosrc)>0,
+	  position('control.worker_assignment_role(principal_name)' in a.prosrc)>0
+	  AND position('control.worker_assignment_role(principal_name)' in a.prosrc)<position('INSERT' in a.prosrc)
+	  AND position('control.worker_assignment_role(principal_name)' in a.prosrc)<position('DELETE' in a.prosrc)
+	 FROM pg_catalog.pg_proc h, pg_catalog.pg_proc a
+	 WHERE h.oid=to_regprocedure('control.worker_assignment_role(text)')
+	  AND a.oid=to_regprocedure('control.assign_worker(text,uuid,boolean)')`).Scan(&guarded, &callsFirst); err != nil {
+		t.Fatal("assignment functions missing")
+	}
+	if !guarded || !callsFirst {
+		t.Fatalf("moved guards lost: helper guarded=%v, assign_worker checks before writing=%v", guarded, callsFirst)
+	}
+}
+
 func TestM21PoolWorkflowAndEventConfinement(t *testing.T) {
 	m := m9Setup(t, nil)
 	a, b := m.start(t, "tenant-a"), m21StartB(t, m)
